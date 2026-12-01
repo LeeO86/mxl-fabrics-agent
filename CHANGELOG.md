@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A flow replicated to two or more destinations whose writer restarted (new flow file) could keep reconnecting about once a second, and the destinations got no grains until the agent was restarted. The source logged `origin_changed` (`origin flow re-created`), `origin_reopened` and a new `fabric_qp` every second. Cause: MXL hands out one reader per flow id, so the replications shared it, and they closed and reopened one at a time; the one that reopened got the other's reader back, still on the deleted file. Now every replication of the flow closes in the same check and they reopen the new file together. New integration test `tests/integration/recreate_shared.sh` (two destinations of one flow, writer re-creates it).
+- A replication could keep reconnecting about once a second after the origin's writer restarted (new flow file), and its destination got no grains until the agent was restarted. The source logged `origin_changed` (`origin flow re-created`), `origin_reopened` and a new `fabric_qp` every second. Cause: all replications of a flow share one MXL reader (MXL keeps one per flow id). A second replication of the same flow whose destination had gone away kept that reader but, without a target, never checked the origin. The live replication closed, opened again, got the stale reader back (still on the deleted file) and saw the flow invalid again. Now every replication of the flow closes in the same check, so the old reader is really released. New integration test `tests/integration/recreate_shared.sh`: it shows the loop on 1.7.4 (13 reopens in 10 s, no grains) and passes with the fix (50 grains/s, one reopen).
 
 ## 1.7.4 (2026-11-05)
 
