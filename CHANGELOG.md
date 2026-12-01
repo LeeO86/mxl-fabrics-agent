@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+## 1.7.5 (2026-12-01)
+
+- A replication could keep reconnecting about once a second after the origin's writer restarted (new flow file), and its destination got no grains until the agent was restarted. The source logged `origin_changed` (`origin flow re-created`), `origin_reopened` and a new `fabric_qp` every second. Cause: all replications of a flow share one MXL reader (MXL keeps one per flow id). A second replication of the same flow whose destination had gone away kept that reader but, without a target, never checked the origin. The live replication closed, opened again, got the stale reader back (still on the deleted file) and saw the flow invalid again. Now every replication of the flow closes in the same check, so the old reader is really released. New integration test `tests/integration/recreate_shared.sh`: it shows the loop on 1.7.4 (13 reopens in 10 s, no grains) and passes with the fix (50 grains/s, one reopen).
+- The deploy example uses the `1.7.5` image.
+
 ## 1.7.4 (2026-11-05)
 
 - Gauges with one series per replication or state no longer keep the series of what has gone. `replication_lag_grains`, `replication_lag_ms`, `completion_queue_depth`, `replications_active` and `demand_entries` were set row by row and never removed: after a replication ended, its series stayed on `/metrics` with its last value until the agent restarted (a 740 ms lag for a replication long gone was seen). Each reconcile pass now publishes the full set of current series of these gauges (as `replication_state` already did), so a series goes away with its replication, `replications_active{role,provider}` and `demand_entries{state}` are counts and stay at 0 instead of keeping their last count: every role/provider pair seen since the start, and every demand state (`replicating`, `unresolved`, `stale_reference`), also at 0 before the first entry. The per-replication counters (`replication_grains_total` and the others) are unchanged.
