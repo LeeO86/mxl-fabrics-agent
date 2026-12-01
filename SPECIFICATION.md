@@ -325,7 +325,9 @@ mirror is not created, and status/metric/log report `insufficient_space`.
   next writer creates it again with a new inode. The source checks the origin's
   data file once a second (and at once on `MXL_ERR_FLOW_INVALID`); a changed or
   deleted file closes its reader and initiator, and the next check opens the new
-  flow for the same targets. The destination keeps its target and mirror when
+  flow for the same targets. Every replication of that flow closes in the same
+  check: MXL hands out one reader per flow id and instance, so one replication
+  left open would give its stale reader to the others when they open again. The destination keeps its target and mirror when
   the new flow has the same definition (grains go on in the same mirror file).
 - Origin created again with another definition under the same flow id (1.7.0):
   when the origin's `flow_def.json` in the source's inventory differs from the

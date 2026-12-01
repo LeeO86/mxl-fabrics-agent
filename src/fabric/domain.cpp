@@ -1038,10 +1038,24 @@ private:
         }
         if (!reason.empty())
         {
-            log::warn("origin_changed", {{"replication_id", key}, {"flow_id", slot.flowId}, {"reason", reason}});
-            closeInitiator(slot);
-            slot.state = "pending";
-            slot.lastError = reason;
+            // Close every replication of this flow, not only this one. MXL keeps one reader per flow id
+            // and instance and hands it out again on the next open (218ddaa Instance.cpp:120-163). If
+            // one replication still held the reader on the deleted file, the other got that stale reader
+            // back on its reopen, saw the flow invalid again, and the two kept reconnecting about once a
+            // second. Closed together, the stale reader is released and all reopen the new file a check later.
+            for (auto& [otherKey, other] : initiators_)
+            {
+                if (other.flowId != slot.flowId || (other.initiator == nullptr && other.reader == nullptr))
+                {
+                    continue;
+                }
+                log::warn("origin_changed", {{"replication_id", otherKey}, {"flow_id", other.flowId}, {"reason", reason}});
+                closeInitiator(other);
+                other.state = "pending";
+                other.lastError = reason;
+                other.checkedAt = now;
+                other.reopen = false;
+            }
             return;
         }
         if (slot.initiator != nullptr || !openInitiator(slot, nullptr))
