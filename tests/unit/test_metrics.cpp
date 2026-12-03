@@ -339,7 +339,7 @@ TEST_CASE("the series of a replication that ended go away")
     auto text = m.render();
     CHECK(text.find("flow_id=\"a\"") == std::string::npos);
     CHECK(text.find("mxl_fabrics_agent_replication_lag_ms{flow_id=\"b\",peer=\"p\"} 5\n") != std::string::npos);
-    CHECK(text.find("mxl_fabrics_agent_completion_queue_depth{flow_id=\"b\"} 2\n") != std::string::npos);
+    CHECK(text.find("mxl_fabrics_agent_completion_queue_depth{flow_id=\"b\",peer=\"p\"} 2\n") != std::string::npos);
     CHECK(text.find("mxl_fabrics_agent_replications_active{provider=\"tcp\",role=\"destination\"} 1\n") != std::string::npos);
     setReplicationGauges(m, {}, true, seen);
     text = m.render();
@@ -349,6 +349,26 @@ TEST_CASE("the series of a replication that ended go away")
     }
     // A count stays, at 0.
     CHECK(text.find("mxl_fabrics_agent_replications_active{provider=\"tcp\",role=\"destination\"} 0\n") != std::string::npos);
+}
+
+TEST_CASE("one flow replicated to two peers gives one series per peer")
+{
+    Metrics m;
+    ReplicaView a;
+    a.role = "source";
+    a.flow_id = "f";
+    a.peer = "p1";
+    a.provider = "tcp";
+    a.state = "active";
+    a.cq_depth = 1;
+    ReplicaView b = a;
+    b.peer = "p2";
+    b.cq_depth = 4;
+    std::set<std::pair<std::string, std::string>> seen;
+    setReplicationGauges(m, {a, b}, true, seen);
+    auto const text = m.render();
+    CHECK(text.find("mxl_fabrics_agent_completion_queue_depth{flow_id=\"f\",peer=\"p1\"} 1\n") != std::string::npos);
+    CHECK(text.find("mxl_fabrics_agent_completion_queue_depth{flow_id=\"f\",peer=\"p2\"} 4\n") != std::string::npos);
 }
 
 TEST_CASE("a demand state no entry has stays at 0")
