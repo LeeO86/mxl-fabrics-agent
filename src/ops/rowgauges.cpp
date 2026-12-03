@@ -31,7 +31,7 @@ void setReplicationGauges(Metrics& metrics, std::vector<ReplicaView> const& rows
             states.push_back({{{"flow_id", row.flow_id}, {"peer", row.peer}, {"role", row.role}, {"state", row.state}}, 1});
             lagGrains.push_back({{{"flow_id", row.flow_id}, {"peer", row.peer}}, static_cast<double>(row.lag)});
             lagMs.push_back({{{"flow_id", row.flow_id}, {"peer", row.peer}}, row.lag_ms});
-            cqDepth.push_back({{{"flow_id", row.flow_id}}, static_cast<double>(row.cq_depth)});
+            cqDepth.push_back({{{"flow_id", row.flow_id}, {"peer", row.peer}}, static_cast<double>(row.cq_depth)});
         }
     }
     SeriesList activeSeries;

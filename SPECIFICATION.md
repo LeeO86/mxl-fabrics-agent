@@ -885,7 +885,7 @@ Tabs:
 | `nmos_registry_up` | gauge | — |
 | `nmos_poll_errors_total` | counter | — (not implemented yet) |
 | `tai_offset_seconds` | gauge | — |
-| `completion_queue_depth` | gauge | flow_id |
+| `completion_queue_depth` | gauge | flow_id, peer (peer since 1.7.6) |
 | `mirror_stale` | gauge (0/1) | domain_id, flow_id, peer; 1 while the destination mirror flow is `stale` (§7.5) |
 | `mirror_state` | gauge (1) | domain_id, flow_id, peer, state (`live`, `pending`, `stale`, `idle`) |
 | `mirror_last_grain_age_seconds` | gauge | domain_id, flow_id, peer; age of the mirror's newest grain, absent before the first |
