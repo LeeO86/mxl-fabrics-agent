@@ -162,8 +162,8 @@ struct Connection
         id.qp_type = IBV_QPT_RC;
         id.verbs = &context;
         id.qp = &queuePair;
-        setAddress(&id.route.addr.src_addr, "192.168.250.1", 40000);
-        setAddress(&id.route.addr.dst_addr, "192.168.250.2", 23501);
+        setAddress(&id.route.addr.src_addr, "192.0.2.1", 40000);
+        setAddress(&id.route.addr.dst_addr, "192.0.2.2", 23501);
         event.id = &id;
         event.event = RDMA_CM_EVENT_ESTABLISHED;
     }
@@ -187,7 +187,7 @@ TEST_CASE("connect sets the ACK timeout before rdma_connect and the retry count 
     param.rnr_retry_count = 7;
     std::string const flow = "f-audio";
     std::function<std::string(std::string const&)> const peerOf = [](std::string const& remote) {
-        return remote == "192.168.250.2:23501" ? std::string("host-02") : std::string();
+        return remote == "192.0.2.2:23501" ? std::string("node-b") : std::string();
     };
     qp::Context context;
     context.role = "source";
@@ -215,9 +215,9 @@ TEST_CASE("connect sets the ACK timeout before rdma_connect and the retry count 
     auto const& r = reports[0];
     CHECK(r.role == "source");
     CHECK(r.flowId == "f-audio");
-    CHECK(r.peer == "host-02");
-    CHECK(r.remote == "192.168.250.2:23501");
-    CHECK(r.local == "192.168.250.1:40000");
+    CHECK(r.peer == "node-b");
+    CHECK(r.remote == "192.0.2.2:23501");
+    CHECK(r.local == "192.0.2.1:40000");
     CHECK(r.device == "mlx5_0");
     CHECK(r.qpNum == 0x1234);
     CHECK(r.optionSet);
@@ -244,7 +244,7 @@ TEST_CASE("accept sets the ACK timeout before rdma_accept; a driver that reports
     Connection c;
     rdma_conn_param param{};
     std::string const flow = "f-video";
-    std::string const peer = "host-01";
+    std::string const peer = "node-a";
     qp::Context context;
     context.role = "destination";
     context.flowId = &flow;
@@ -260,7 +260,7 @@ TEST_CASE("accept sets the ACK timeout before rdma_accept; a driver that reports
     hooks.getEvent(nullptr, &got);
     REQUIRE(reports.size() == 1);
     CHECK(reports[0].role == "destination");
-    CHECK(reports[0].peer == "host-01");
+    CHECK(reports[0].peer == "node-a");
     CHECK(reports[0].flowId == "f-video");
     CHECK(reports[0].ackTimeout == 0);
     CHECK(reports[0].wantRetryCount == 5);
@@ -354,10 +354,10 @@ TEST_CASE("without librdmacm the hooks fail with ENOSYS")
 TEST_CASE("the address of an MXL target info")
 {
     sockaddr_in in{};
-    setAddress(reinterpret_cast<sockaddr*>(&in), "192.168.250.2", 23501);
+    setAddress(reinterpret_cast<sockaddr*>(&in), "192.0.2.2", 23501);
     auto const encoded = base64(reinterpret_cast<unsigned char const*>(&in), sizeof(in));
     auto const info = std::string(R"({"fabricAddress":")") + encoded + R"(","addressFormat":2,"regions":[],"id":"1","provider":"verbs"})";
-    CHECK(qp::targetAddress(info) == "192.168.250.2:23501");
+    CHECK(qp::targetAddress(info) == "192.0.2.2:23501");
     CHECK(qp::targetAddress(R"({"fabricAddress":"AAA"})").empty());
     CHECK(qp::targetAddress("not json").empty());
 }

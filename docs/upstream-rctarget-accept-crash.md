@@ -6,7 +6,7 @@ libfabric 2.3.1. Any provider that uses `RCTarget` (`FI_EP_MSG`: `verbs`, `tcp`)
 ## What happened
 
 On the platform all three agents restarted together (agent 1.6.0, `verbs`). About 1 s after the start, the
-host-01 agent died with SIGSEGV (exit 139) while it was accepting a peer's connection:
+agent of one host died with SIGSEGV (exit 139) while it was accepting a peer's connection:
 
 ```
 [RCTarget.cpp:96] Accept connection from: fi_sockaddr_in://192.0.2.2:35714

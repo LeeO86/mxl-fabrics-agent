@@ -120,9 +120,9 @@ TEST_CASE("a source passes over origin indexes the writer never wrote")
 
 TEST_CASE("the origin that is being written wins when several hosts hold a flow")
 {
-    std::vector<OriginCandidate> stale{{"mxl-host-01", true, false}, {"mxl-host-03", true, true}};
-    CHECK(chooseOrigin(stale, "") == "mxl-host-03");
-    CHECK(chooseOrigin(stale, "mxl-host-01") == "mxl-host-03");
+    std::vector<OriginCandidate> stale{{"mxl-node-1", true, false}, {"mxl-node-3", true, true}};
+    CHECK(chooseOrigin(stale, "") == "mxl-node-3");
+    CHECK(chooseOrigin(stale, "mxl-node-1") == "mxl-node-3");
 
     std::vector<OriginCandidate> writer{{"b", false, false}, {"c", true, false}};
     CHECK(chooseOrigin(writer, "b") == "c");

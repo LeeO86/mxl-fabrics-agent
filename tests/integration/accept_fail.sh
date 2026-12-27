@@ -5,7 +5,7 @@
 #    with tests/tools/accept_fault.cpp preloaded: the queues of the first connection its target accepts
 #    cannot be opened, so the target's read fails. With MXL 218ddaa the next read of that target crashes
 #    (docs/upstream-rctarget-accept-crash.md). B has to close the target, set up a new one and replicate.
-# 2. Both agents stopped and started together, the mirror left on disk (production: host-01 logged
+# 2. Both agents stopped and started together, the mirror left on disk (production: one host logged
 #    mirror_flow_origin_missing for a live flow 3 s after start). No origin_missing for the live flow: not in
 #    the log, not in the mirror health.
 set -u -o pipefail

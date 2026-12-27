@@ -89,7 +89,7 @@ TEST_CASE("LOCAL_NODE_CIDRS resolves names only when configured")
     int calls = 0;
     self.resolveName = [&](std::string const& name) {
         ++calls;
-        if (name == "sport-sa-cc1.prod-sport-sa.svc.cluster.local")
+        if (name == "show-a-cc1.prod-show-a.svc.cluster.local")
         {
             return std::vector<std::string>{"10.42.3.20"};
         }
@@ -102,7 +102,7 @@ TEST_CASE("LOCAL_NODE_CIDRS resolves names only when configured")
 
     NodeView named;
     named.id = "cc1";
-    named.endpoints.push_back(EndpointRef{"sport-sa-cc1.prod-sport-sa.svc.cluster.local", 8080});
+    named.endpoints.push_back(EndpointRef{"show-a-cc1.prod-show-a.svc.cluster.local", 8080});
     CHECK_FALSE(nodeIsLocal(named, self));
     CHECK(calls == 0);
 
