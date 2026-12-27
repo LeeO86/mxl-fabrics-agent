@@ -604,7 +604,10 @@ void Controller::tick()
                     // removed (a clean-up script, a wiped domain). 1.7.6 kept that writer and went on writing
                     // into the deleted files: readers that had the flow open went on, nobody else could open it.
                     // Writer and targets go, and the flow is created again below.
-                    if (!exists && engine_.hasWriter(path, remote.flow->flow_id))
+                    // The same when only the files went and the directory stayed.
+                    std::error_code gone;
+                    if ((!exists || !fs::exists(fs::path(path) / (remote.flow->flow_id + ".mxl-flow") / "data", gone)) &&
+                        engine_.hasWriter(path, remote.flow->flow_id))
                     {
                         log::warn("mirror_flow_vanished", {{"domain_id", remote.domain->domain_id}, {"flow_id", remote.flow->flow_id},
                                                               {"peer", remote.peer->host_id}});
@@ -1879,6 +1882,7 @@ HttpResponse Controller::handle(HttpRequest const& request)
         post.flow_id = json::asString(obj, "flow_id").value_or("");
         post.dest_host_id = json::asString(obj, "dest_host_id").value_or("");
         post.target_info = json::asString(obj, "target_info").value_or("");
+        post.mirror_layout = json::asString(obj, "mirror_layout").value_or("");
         if (post.domain_id.empty() || post.flow_id.empty() || post.dest_host_id.empty() || post.target_info.empty())
         {
             return json(400, "{\"error\":\"domain_id, flow_id, dest_host_id and target_info are required\"}");
@@ -1919,6 +1923,10 @@ HttpResponse Controller::handle(HttpRequest const& request)
         if (!result.origin_layout.empty())
         {
             response["origin_layout"] = picojson::value(result.origin_layout);
+        }
+        if (result.failing)
+        {
+            response["failing"] = picojson::value(true);
         }
         publish("replication", picojson::value(response).serialize());
         return json(result.status == 0 ? 201 : result.status, picojson::value(response).serialize());

@@ -32,6 +32,8 @@ struct PostRequest
     std::string target_info;
     std::string local_addr;
     std::string provider;
+    // The mirror's files when the destination set its target up (layoutText): what the target's regions hold.
+    std::string mirror_layout;
 };
 
 struct PostResult
@@ -47,6 +49,8 @@ struct PostResult
     std::optional<std::uint64_t> origin_head;
     // The origin flow's files as layoutText gives them, so the destination can compare them with its mirror.
     std::string origin_layout;
+    // The source keeps losing this connection (three times in 60 s): the destination's target only sees no grains.
+    bool failing = false;
 };
 
 // Idempotent source-side handshake table. Same (flow_id, dest_host_id) returns

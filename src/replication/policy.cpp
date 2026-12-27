@@ -127,6 +127,38 @@ FlowLayout readFlowLayout(std::string const& flowDir)
     return layout;
 }
 
+std::size_t repairGrainHeaders(std::string const& flowDir)
+{
+    auto const layout = readFlowLayout(flowDir);
+    if (layout.fileMax == 0 || (layout.grainSizeMin == layout.grainSizeMax && layout.grainSizeMin + kGrainHeaderBytes == layout.fileMin &&
+                                   layout.fileMin == layout.fileMax))
+    {
+        return 0;
+    }
+    std::size_t fixed = 0;
+    for (std::uint32_t i = 0; i < layout.ring; ++i)
+    {
+        int const grain = ::open((flowDir + "/grains/data." + std::to_string(i)).c_str(), O_RDWR | O_CLOEXEC);
+        if (grain < 0)
+        {
+            continue;
+        }
+        struct stat st{};
+        std::uint32_t size = 0;
+        if (::fstat(grain, &st) == 0 && static_cast<std::uint64_t>(st.st_size) > kGrainHeaderBytes &&
+            ::pread(grain, &size, sizeof(size), kGrainSizeOffset) == static_cast<ssize_t>(sizeof(size)))
+        {
+            auto const want = static_cast<std::uint32_t>(static_cast<std::uint64_t>(st.st_size) - kGrainHeaderBytes);
+            if (size != want && ::pwrite(grain, &want, sizeof(want), kGrainSizeOffset) == static_cast<ssize_t>(sizeof(want)))
+            {
+                ++fixed;
+            }
+        }
+        ::close(grain);
+    }
+    return fixed;
+}
+
 std::string layoutText(FlowLayout const& layout)
 {
     if (layout.inode == 0)
@@ -202,6 +234,19 @@ std::string layoutMismatch(FlowLayout const& origin, FlowLayout const& mirror)
     {
         return "an origin grain header says " + std::to_string(origin.grainSizeMax) + " payload bytes, its file holds " +
                std::to_string(origin.fileMin - std::min<std::uint64_t>(origin.fileMin, kGrainHeaderBytes));
+    }
+    // A mirror header that says less than its file: a target set up from it is too short for a whole grain
+    // (repairGrainHeaders puts the headers right before every target set-up).
+    if (mirror.fileMax != 0 && mirror.grainSizeMin + kGrainHeaderBytes < mirror.fileMin)
+    {
+        return "a mirror grain header says " + std::to_string(mirror.grainSizeMin) + " payload bytes, its file holds " +
+               std::to_string(mirror.fileMin - kGrainHeaderBytes);
+    }
+    // The source sends a whole grain with the size its header had when the replication was set up.
+    if (origin.grainSizeMin + kGrainHeaderBytes < origin.fileMin)
+    {
+        return "an origin grain header says " + std::to_string(origin.grainSizeMin) + " payload bytes, its file holds " +
+               std::to_string(origin.fileMin - kGrainHeaderBytes);
     }
     if (origin.grainSizeMin != origin.grainSizeMax || origin.slicesMin != origin.slicesMax)
     {
