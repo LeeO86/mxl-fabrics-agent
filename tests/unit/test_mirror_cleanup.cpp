@@ -264,6 +264,7 @@ TEST_CASE("reader scan per flow: a reader of one flow keeps only that flow")
 
     auto const proc = root / "proc";
     write(proc / "self" / "status", "NSpid:\t100\n");
+    write(proc / "2" / "comm", "kthreadd\n");
     write(proc / "100" / "maps", mapsLine(stale / "data")); // the agent's own writer
     write(proc / "300" / "maps", mapsLine(busy / "grains" / "0"));
     write(proc / "300" / "comm", "player\n");
@@ -352,6 +353,7 @@ TEST_CASE("reader scan: finds other processes, skips the agent")
 
     auto const proc = root / "proc";
     write(proc / "self" / "status", "NSpid:\t100\n");
+    write(proc / "2" / "comm", "kthreadd\n");
     write(proc / "100" / "maps", mapsLine(data)); // the agent itself
     write(proc / "100" / "comm", "mxl-fabrics-agent\n");
     auto scan = scanReaders(files, proc.string(), 100);
@@ -374,6 +376,11 @@ TEST_CASE("reader scan: finds other processes, skips the agent")
     scan = scanReaders(files, proc.string(), 1);
     CHECK_FALSE(scan.complete);
     CHECK_FALSE(scan.error.empty());
+    // Behind an init process the agent is not process 1, but process 2 is not kthreadd.
+    write(proc / "self" / "status", "NSpid:\t100\n");
+    write(proc / "2" / "comm", "sh\n");
+    scan = scanReaders(files, proc.string(), 100);
+    CHECK_FALSE(scan.complete);
     fs::remove_all(root);
 }
 
