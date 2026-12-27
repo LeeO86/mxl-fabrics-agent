@@ -87,7 +87,9 @@ ReaderScan scanReaders(std::map<FileKey, std::string> const& files, std::string 
         std::ifstream status(fs::path(procRoot) / "self" / "status");
         std::stringstream text;
         text << status.rdbuf();
-        if (nestedPidNamespace(text.str()))
+        // A container with its own PID namespace and its own /proc shows one id there, and the agent is
+        // process 1. 1.7.6 took that for the host's view and called the check complete.
+        if (nestedPidNamespace(text.str()) || selfPid == 1)
         {
             scan.complete = false;
             scan.error = "the agent runs in its own PID namespace (hostPID is not set): other processes are not visible";

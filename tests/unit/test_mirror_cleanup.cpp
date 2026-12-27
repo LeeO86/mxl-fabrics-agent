@@ -369,6 +369,11 @@ TEST_CASE("reader scan: finds other processes, skips the agent")
     write(proc / "self" / "status", "NSpid:\t100\t1\n");
     scan = scanReaders(files, proc.string(), 100);
     CHECK_FALSE(scan.complete);
+    // A container's own /proc: one id, and the agent is process 1.
+    write(proc / "self" / "status", "NSpid:\t1\n");
+    scan = scanReaders(files, proc.string(), 1);
+    CHECK_FALSE(scan.complete);
+    CHECK_FALSE(scan.error.empty());
     fs::remove_all(root);
 }
 
