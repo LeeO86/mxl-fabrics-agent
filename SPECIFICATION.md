@@ -247,8 +247,10 @@ resolve is not local. An empty `LOCAL_NODE_CIDRS` disables the rule.
 - This Node is the discovery mechanism for peer agents (§8.1). It is optional
   only if `PEERS` is fully specified statically.
 - With a registry configured, `/readyz` stays 503 until the registration
-  client has registered the node or the Query API lists it. `NMOS_DNS_SD=false`
-  and an empty registry address do not wait for registration.
+  client has registered the node or the Query API lists it, once since the
+  start. A registry lost later does not change the code (§12.1).
+  `NMOS_DNS_SD=false` and an empty registry address do not wait for
+  registration.
 - On shutdown the node resource is removed from the nmos-cpp model so the
   registration client sends DELETE, and the agent also DELETEs
   `/x-nmos/registration/v1.3/resource/nodes/{id}`.
@@ -818,7 +820,11 @@ The same list SHOULD be added to the mxl-st2110-gateway spec.
 
 - `/livez` is 200 while the process is up.
 - `/readyz` is 200 when the scanner is running and, if a registry is configured
-  (`NMOS_REGISTRY_ADDRESS` set or `NMOS_DNS_SD=true`), the node is registered.
+  (`NMOS_REGISTRY_ADDRESS` set or `NMOS_DNS_SD=true`), the node was registered
+  at least once since the start (kept in memory). Before that it is 503 with a
+  `reason`. With a registry configured the body has `nmos_registered`: whether
+  the node is registered and the registry answers now. Peers, flows and
+  replications are not part of it.
 - `/metrics` — Prometheus text, prefix `mxl_fabrics_agent_`.
 - `/api/v1/...` — §8.3, plus `GET /config/export` and `POST /config/import`.
   Export is the effective configuration. Import replaces the file layer.
@@ -883,6 +889,7 @@ Tabs:
 | `reconcile_work_seconds` | histogram | work (`plan`, `pulls`, `lanes`, `cleanup_domains`, `cleanup_flows`, `health`, `metrics`, `tick`, `reader_scan`, `peer_poll`, `inventory_scan`); durations of the periodic work (since 1.7.2) |
 | `setup_seconds` | histogram | phase (target_setup, handshake, first_grain) (not implemented yet) |
 | `nmos_registry_up` | gauge | — |
+| `nmos_registered` | gauge | —; 1 while the node is registered and the registry answers |
 | `nmos_poll_errors_total` | counter | — (not implemented yet) |
 | `tai_offset_seconds` | gauge | — |
 | `completion_queue_depth` | gauge | flow_id, peer (peer since 1.7.6) |
@@ -1022,6 +1029,9 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   more payload than the grain files hold → the source refuses the flow, the
   destination stays up, logs `replication_failing` with both layouts and shows
   `failing` and `layout_mismatch` in `/api/v1/replications`.
+- `tests/integration/readyz.sh`: no registry → `/readyz` 503 with the reason →
+  registry up → 200, `nmos_registered` true → registry gone → still 200,
+  `nmos_registered` false and the gauge 0 → registry back → true.
 - `tests/integration/flow_cleanup.sh` (as root, for the reader check): three
   flows in one mirror domain, two origins end → dry run logs and keeps both →
   the unread one is removed → the one a reader maps stays until the reader

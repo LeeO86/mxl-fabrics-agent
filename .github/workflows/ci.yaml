@@ -79,6 +79,7 @@ jobs:
           export FI_PROVIDER=tcp
           tests/integration/tcp_mesh.sh
           tests/integration/shutdown.sh
+          tests/integration/readyz.sh
           tests/integration/rebuild.sh
           tests/integration/accept_fail.sh
           tests/integration/recreate_shared.sh

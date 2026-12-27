@@ -199,7 +199,7 @@ All of these are on `WEB_PORT`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/livez` | Process is up |
-| GET | `/readyz` | Scanner is running and, when a registry is configured, this node is registered |
+| GET | `/readyz` | 200 when the scanner is running and, when a registry is configured, this node was registered at least once since the start; before that 503 with a `reason`. A registry lost later keeps 200 and shows as `"nmos_registered": false` and `mxl_fabrics_agent_nmos_registered` 0. It does not wait for peers or flows |
 | GET | `/metrics` | Prometheus text, prefix `mxl_fabrics_agent_` |
 | GET | `/statusz` | Short JSON status |
 | GET | `/` | Admin UI, unless `WEB_ENABLE=false` |
