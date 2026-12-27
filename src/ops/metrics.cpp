@@ -1,6 +1,8 @@
 #include "ops/metrics.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <iomanip>
 #include <set>
 #include <sstream>
 
@@ -14,6 +16,22 @@ std::string boundText(double bound)
 {
     std::ostringstream out;
     out << bound;
+    return out.str();
+}
+
+// A sample value in full: whole numbers as integers, others with 15 digits. The stream's default of six
+// digits turned 5529600000 into 5.5296e+09 and 1234567 into 1.23457e+06.
+std::string valueText(double value)
+{
+    std::ostringstream out;
+    if (std::isfinite(value) && value == std::floor(value) && std::fabs(value) < 9e15)
+    {
+        out << static_cast<long long>(value);
+    }
+    else
+    {
+        out << std::setprecision(15) << value;
+    }
     return out.str();
 }
 
@@ -175,14 +193,14 @@ std::string Metrics::render() const
     {
         auto const metric = "mxl_fabrics_agent_" + row.name;
         typeOnce(metric, "gauge");
-        out << metric << labelsOf(row.labels) << " " << row.value << "\n";
+        out << metric << labelsOf(row.labels) << " " << valueText(row.value) << "\n";
     }
     seen.clear();
     for (auto const& row : counters_)
     {
         auto const metric = "mxl_fabrics_agent_" + row.name;
         typeOnce(metric, "counter");
-        out << metric << labelsOf(row.labels) << " " << row.value << "\n";
+        out << metric << labelsOf(row.labels) << " " << valueText(row.value) << "\n";
     }
     seen.clear();
     for (auto const& row : hists_)
@@ -198,7 +216,7 @@ std::string Metrics::render() const
         auto inf = row.labels;
         inf["le"] = "+Inf";
         out << metric << "_bucket" << labelsOf(inf) << " " << row.count << "\n";
-        out << metric << "_sum" << labelsOf(row.labels) << " " << row.sum << "\n";
+        out << metric << "_sum" << labelsOf(row.labels) << " " << valueText(row.sum) << "\n";
         out << metric << "_count" << labelsOf(row.labels) << " " << row.count << "\n";
     }
     return out.str();

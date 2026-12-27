@@ -385,3 +385,17 @@ TEST_CASE("a demand state no entry has stays at 0")
     CHECK(text.find("mxl_fabrics_agent_demand_entries{state=\"stale_reference\"} 0\n") != std::string::npos);
     CHECK(text.find("mxl_fabrics_agent_demand_entries{state=\"replicating\"} 1\n") != std::string::npos);
 }
+
+TEST_CASE("large counters and gauges are written in full")
+{
+    mfa::Metrics m;
+    m.setCounter("replication_bytes_total", 5529600123.0);
+    m.addCounter("replication_grains_total", 1234567.0);
+    m.setGauge("tmpfs_free_bytes", 67108864000.0);
+    m.setGauge("replication_lag_ms", 0.25);
+    auto const text = m.render();
+    CHECK(text.find("mxl_fabrics_agent_replication_bytes_total 5529600123\n") != std::string::npos);
+    CHECK(text.find("mxl_fabrics_agent_replication_grains_total 1234567\n") != std::string::npos);
+    CHECK(text.find("mxl_fabrics_agent_tmpfs_free_bytes 67108864000\n") != std::string::npos);
+    CHECK(text.find("mxl_fabrics_agent_replication_lag_ms 0.25\n") != std::string::npos);
+}
