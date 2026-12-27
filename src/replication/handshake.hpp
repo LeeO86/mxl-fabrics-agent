@@ -45,6 +45,8 @@ struct PostResult
     // The origin flow's head index, so the destination can tell a dead link from a source
     // that writes nothing (a holder without a signal).
     std::optional<std::uint64_t> origin_head;
+    // The origin flow's files as layoutText gives them, so the destination can compare them with its mirror.
+    std::string origin_layout;
 };
 
 // Idempotent source-side handshake table. Same (flow_id, dest_host_id) returns

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,6 +47,56 @@ std::uint64_t fileInode(std::string const& path);
 // Empty while `dataFile` is still the file a reader opened (`inode`), else why not: the writer
 // released the flow (MXL deletes it with its last writer) or a writer created it again.
 std::string originChange(std::string const& dataFile, std::uint64_t inode);
+
+// What a grain transfer takes from the files of a discrete flow. MXL Fabrics registers each grain of the
+// origin with the payload size in that grain's header and writes it into the mirror's grain, registered the
+// same way; the slices come from the flow's header and the first grain. A continuous flow only has `inode`
+// and `ring`.
+struct FlowLayout
+{
+    std::uint64_t inode = 0;        // of the flow's data file, 0 = no flow there
+    std::uint32_t ring = 0;         // grains, or samples per channel of a continuous flow
+    std::uint32_t sliceSize = 0;    // bytes of a slice of the first plane
+    std::uint32_t grainSizeMin = 0; // payload size in the grain headers, smallest and largest
+    std::uint32_t grainSizeMax = 0;
+    std::uint32_t slicesMin = 0;    // slices of a whole grain in the grain headers
+    std::uint32_t slicesMax = 0;
+    std::uint64_t fileMin = 0;      // size of the grain files
+    std::uint64_t fileMax = 0;
+    // A grain header that says more payload than its file holds: a transfer of that grain would read
+    // and write past the files.
+    bool oversized() const { return fileMax != 0 && grainSizeMax + std::uint64_t{8192} > fileMin; }
+};
+
+// Reads the layout from a flow's directory (`<domain>/<flow id>.mxl-flow`).
+FlowLayout readFlowLayout(std::string const& flowDir);
+
+// One line for the log and the API, e.g. "inode=42 ring=50 slice=5120 grain_size=5529600 slices=1080
+// grain_file=5537792"; "a..b" where the grains differ. Empty without a flow.
+std::string layoutText(FlowLayout const& layout);
+
+// The layout from its one line (what a peer sent); unknown parts stay 0.
+FlowLayout parseLayoutText(std::string const& text);
+
+// Why grains of `origin` do not fit `mirror` (or the origin's own files), empty when they do or when one of
+// the two is not known.
+std::string layoutMismatch(FlowLayout const& origin, FlowLayout const& mirror);
+
+// Failures of one replication in the last 60 s. `failing()` from the third on; `logDue()` once when that
+// starts and then every 10 minutes while it goes on, so an endless row of restarts leaves one line with
+// the facts instead of none.
+class FailureWindow
+{
+public:
+    void note(std::chrono::steady_clock::time_point now);
+    std::size_t count(std::chrono::steady_clock::time_point now) const;
+    bool failing(std::chrono::steady_clock::time_point now) const { return count(now) >= 3; }
+    bool logDue(std::chrono::steady_clock::time_point now);
+
+private:
+    std::vector<std::chrono::steady_clock::time_point> times_;
+    std::chrono::steady_clock::time_point loggedAt_{};
+};
 
 struct OriginCandidate
 {

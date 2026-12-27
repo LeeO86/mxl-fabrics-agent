@@ -600,6 +600,17 @@ void Controller::tick()
                 std::string error;
                 if (!remote.flow->flow_def_json.empty())
                 {
+                    // The flow's directory is not there, but the agent may still hold a writer on files somebody
+                    // removed (a clean-up script, a wiped domain). 1.7.6 kept that writer and went on writing
+                    // into the deleted files: readers that had the flow open went on, nobody else could open it.
+                    // Writer and targets go, and the flow is created again below.
+                    if (!exists && engine_.hasWriter(path, remote.flow->flow_id))
+                    {
+                        log::warn("mirror_flow_vanished", {{"domain_id", remote.domain->domain_id}, {"flow_id", remote.flow->flow_id},
+                                                              {"peer", remote.peer->host_id}});
+                        mirrorHealth_.noteRemoved(key, "vanished");
+                        engine_.resetMirrorFlow(path, remote.domain->domain_id, remote.flow->flow_id);
+                    }
                     engine_.ensureWriter(path, remote.flow->flow_def_json, &error);
                 }
                 if (!error.empty())
@@ -1842,6 +1853,15 @@ HttpResponse Controller::handle(HttpRequest const& request)
             obj["origin_gaps"] = picojson::value(static_cast<double>(row.gaps));
             obj["last_error"] = picojson::value(row.last_error);
             obj["fallback"] = picojson::value(row.fallback);
+            obj["failing"] = picojson::value(row.failing);
+            for (auto const& [name, text] : {std::pair<char const*, std::string const&>{"origin_layout", row.origin_layout},
+                     {"mirror_layout", row.mirror_layout}, {"layout_mismatch", row.layout_mismatch}, {"last_transfer", row.last_transfer}})
+            {
+                if (!text.empty())
+                {
+                    obj[name] = picojson::value(text);
+                }
+            }
             arr.push_back(picojson::value(obj));
         }
         return json(200, picojson::value(arr).serialize());
@@ -1895,6 +1915,10 @@ HttpResponse Controller::handle(HttpRequest const& request)
         if (result.origin_head)
         {
             response["origin_head"] = picojson::value(static_cast<double>(*result.origin_head));
+        }
+        if (!result.origin_layout.empty())
+        {
+            response["origin_layout"] = picojson::value(result.origin_layout);
         }
         publish("replication", picojson::value(response).serialize());
         return json(result.status == 0 ? 201 : result.status, picojson::value(response).serialize());

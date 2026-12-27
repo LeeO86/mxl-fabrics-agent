@@ -82,5 +82,8 @@ jobs:
           tests/integration/rebuild.sh
           tests/integration/accept_fail.sh
           tests/integration/recreate_shared.sh
+          tests/integration/invalid_grains.sh
+          tests/integration/mirror_vanished.sh
+          tests/integration/oversized_grains.sh
           # The mirror reader check reads /proc/<pid>/maps of every process: root on the runner.
           sudo env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" FI_PROVIDER=tcp REQUIRE_READER_CHECK=1 tests/integration/flow_cleanup.sh

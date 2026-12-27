@@ -5,6 +5,7 @@
 #include "util/net.hpp"
 
 #include <filesystem>
+#include <cstring>
 #include <fstream>
 
 using namespace mfa;
@@ -216,4 +217,131 @@ TEST_CASE("indexesToMs: samples over the sample rate, grains times the grain per
     // A rate that is not set gives no lag rather than a division by zero.
     CHECK(indexesToMs(10, 0, 1) == 0.0);
     CHECK(indexesToMs(10, 50, 0) == 0.0);
+}
+
+namespace
+{
+// A flow directory as MXL lays it out, with only the bytes readFlowLayout reads: `ring` grains of
+// `fileBytes` whose headers say `grainSize` payload bytes and `slices` slices.
+std::string makeFlow(std::string const& name, std::uint32_t format, std::uint32_t ring, std::uint32_t grainSize, std::uint16_t slices,
+    std::uint64_t fileBytes)
+{
+    auto const dir = std::filesystem::temp_directory_path() / ("mfa-layout-" + name + ".mxl-flow");
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "grains");
+    std::string data(2048, '\0');
+    auto put = [](std::string& buf, std::size_t offset, std::uint32_t value) { std::memcpy(buf.data() + offset, &value, sizeof(value)); };
+    put(data, 0, 1);
+    put(data, 24, format);
+    if (format == 2)
+    {
+        put(data, 136, 2);    // channels
+        put(data, 140, ring); // buffer length
+    }
+    else
+    {
+        put(data, 136, 5120); // slice size of the first plane
+        put(data, 152, ring);
+    }
+    std::ofstream(dir / "data", std::ios::binary) << data;
+    for (std::uint32_t i = 0; format != 2 && i < ring; ++i)
+    {
+        std::string header(8192, '\0');
+        put(header, 20, grainSize);
+        std::memcpy(header.data() + 24, &slices, sizeof(slices));
+        auto const path = dir / "grains" / ("data." + std::to_string(i));
+        std::ofstream(path, std::ios::binary) << header;
+        std::filesystem::resize_file(path, fileBytes);
+    }
+    return dir.string();
+}
+
+void removeFlows()
+{
+    for (auto const* name : {"video", "audio", "origin", "mirror", "large", "mixed"})
+    {
+        std::filesystem::remove_all(std::filesystem::temp_directory_path() / (std::string("mfa-layout-") + name + ".mxl-flow"));
+    }
+}
+} // namespace
+
+TEST_CASE("the layout of a flow is read from its files and survives its one line")
+{
+    auto const dir = makeFlow("video", 1, 4, 5529600, 1080, 5537792);
+    auto const layout = readFlowLayout(dir);
+    CHECK(layout.inode == fileInode(dir + "/data"));
+    CHECK(layout.ring == 4);
+    CHECK(layout.sliceSize == 5120);
+    CHECK(layout.grainSizeMin == 5529600);
+    CHECK(layout.grainSizeMax == 5529600);
+    CHECK(layout.slicesMin == 1080);
+    CHECK(layout.fileMax == 5537792);
+    auto const text = layoutText(layout);
+    CHECK(text == "inode=" + std::to_string(layout.inode) + " ring=4 slice=5120 grain_size=5529600 slices=1080 grain_file=5537792");
+    auto const parsed = parseLayoutText(text);
+    CHECK(parsed.inode == layout.inode);
+    CHECK(parsed.grainSizeMax == 5529600);
+    CHECK(parsed.slicesMin == 1080);
+    CHECK(parsed.fileMin == 5537792);
+    CHECK(layoutMismatch(layout, layout).empty());
+    CHECK(layoutMismatch(layout, FlowLayout{}).empty());
+
+    auto const audio = readFlowLayout(makeFlow("audio", 2, 96256, 0, 0, 0));
+    CHECK(audio.ring == 96256);
+    CHECK(layoutText(audio) == "inode=" + std::to_string(audio.inode) + " ring=96256");
+    CHECK(layoutMismatch(audio, audio).empty());
+
+    CHECK(layoutText(readFlowLayout("/nonexistent/flow.mxl-flow")).empty());
+    removeFlows();
+}
+
+TEST_CASE("grains that do not fit are named")
+{
+    auto const origin = readFlowLayout(makeFlow("origin", 1, 4, 5529600, 1080, 5537792));
+    // A mirror created for half the lines.
+    auto const mirror = readFlowLayout(makeFlow("mirror", 1, 4, 2764800, 540, 2772992));
+    CHECK(layoutMismatch(origin, mirror) == "an origin grain has 5529600 payload bytes, a mirror grain file holds 2764800");
+    CHECK(layoutMismatch(mirror, origin).empty()); // smaller grains fit
+    // A writer that committed a payload size its grain files do not hold.
+    auto const tooLarge = readFlowLayout(makeFlow("large", 1, 4, 5533696, 1080, 5537792));
+    CHECK(layoutMismatch(tooLarge, FlowLayout{}) == "an origin grain header says 5533696 payload bytes, its file holds 5529600");
+    CHECK(tooLarge.oversized());
+    CHECK_FALSE(origin.oversized());
+    CHECK_FALSE(FlowLayout{}.oversized());
+    // Headers that differ from grain to grain.
+    auto const dir = makeFlow("mixed", 1, 4, 5529600, 1080, 5537792);
+    std::uint32_t const half = 2764800;
+    {
+        std::fstream grain(dir + "/grains/data.2", std::ios::binary | std::ios::in | std::ios::out);
+        grain.seekp(20);
+        grain.write(reinterpret_cast<char const*>(&half), sizeof(half));
+    }
+    auto const mixed = readFlowLayout(dir);
+    CHECK(layoutText(mixed).find("grain_size=2764800..5529600") != std::string::npos);
+    CHECK(layoutMismatch(mixed, origin) == "the origin's grain headers differ (grain_size 2764800..5529600, slices 1080)");
+    CHECK(parseLayoutText(layoutText(mixed)).grainSizeMin == half);
+    removeFlows();
+}
+
+TEST_CASE("a replication is failing from the third failure in 60 s, logged once and then every 10 minutes")
+{
+    FailureWindow window;
+    auto const t0 = std::chrono::steady_clock::now();
+    window.note(t0);
+    window.note(t0 + 10s);
+    CHECK_FALSE(window.failing(t0 + 10s));
+    CHECK_FALSE(window.logDue(t0 + 10s));
+    window.note(t0 + 20s);
+    CHECK(window.failing(t0 + 20s));
+    CHECK(window.logDue(t0 + 20s));
+    CHECK_FALSE(window.logDue(t0 + 21s));
+    // Two a second for ten minutes: one more line.
+    for (int i = 1; i <= 1200; ++i)
+    {
+        window.note(t0 + 20s + i * 500ms);
+        CHECK(window.logDue(t0 + 20s + i * 500ms) == (i == 1200));
+    }
+    // Over: 60 s without a failure.
+    CHECK_FALSE(window.failing(t0 + 20s + 600s + 61s));
+    CHECK(window.count(t0 + 20s + 600s + 61s) == 0);
 }

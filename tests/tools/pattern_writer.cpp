@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -78,11 +79,37 @@ std::string videoRate()
     return rate != nullptr && std::atoi(rate) > 0 ? std::to_string(std::atoi(rate)) : std::string("50");
 }
 
+// Media type of the video pattern: video/v210, or video/v210a (fill and key, two planes) with PATTERN_VIDEO_ALPHA=1.
+std::string videoMediaType()
+{
+    char const* alpha = std::getenv("PATTERN_VIDEO_ALPHA");
+    return alpha != nullptr && std::string(alpha) == "1" ? "video/v210a" : "video/v210";
+}
+
 // Frame size of the video pattern: 1920x1080, or 3840x2160 with PATTERN_VIDEO_SIZE=2160 (the largest grain transfer).
 bool videoUhd()
 {
     char const* size = std::getenv("PATTERN_VIDEO_SIZE");
     return size != nullptr && std::string(size) == "2160";
+}
+
+// PATTERN_INVALID="k/n": of every n grain indexes the first k are committed invalid, as a function does that
+// passes a damaged input on: the payload is written, the grain is complete (all slices) and carries
+// MXL_GRAIN_FLAG_INVALID.
+bool patternInvalid(std::uint64_t index)
+{
+    char const* text = std::getenv("PATTERN_INVALID");
+    int k = 0;
+    int n = 0;
+    return text != nullptr && std::sscanf(text, "%d/%d", &k, &n) == 2 && n > 0 && index % static_cast<std::uint64_t>(n) < static_cast<std::uint64_t>(k);
+}
+
+// PATTERN_PARTIAL=1: every grain is committed twice, first with half of its slices, 5 ms later complete (a
+// writer that commits slices).
+bool patternPartial()
+{
+    char const* text = std::getenv("PATTERN_PARTIAL");
+    return text != nullptr && std::string(text) == "1";
 }
 
 // A 1080p50 v210 flow in its own domain with the given history, written in real
@@ -100,7 +127,7 @@ int writeVideo(std::string const& domain, std::string const& domainId, std::stri
     writeFile(std::filesystem::path(domain) / "domain_def.json", "{\"id\":\"" + domainId + "\"}");
     std::string const def = std::string("{\"id\":\"") + flowId +
                             "\",\"format\":\"urn:x-nmos:format:video\",\"label\":\"pattern video\",\"description\":\"integration writer\","
-                            "\"tags\":{\"urn:x-nmos:tag:grouphint/v1.0\":[\"pattern:Video\"]},\"parents\":[],\"media_type\":\"video/v210\","
+                            "\"tags\":{\"urn:x-nmos:tag:grouphint/v1.0\":[\"pattern:Video\"]},\"parents\":[],\"media_type\":\"" + videoMediaType() + "\","
                             "\"grain_rate\":{\"numerator\":" + videoRate() + ",\"denominator\":1}," +
                             (videoUhd() ? std::string("\"frame_width\":3840,\"frame_height\":2160,\"interlace_mode\":\"progressive\",\"colorspace\":\"BT709\",\"components\":["
                                                       "{\"name\":\"Y\",\"width\":3840,\"height\":2160,\"bit_depth\":10},"
@@ -164,9 +191,33 @@ int writeVideo(std::string const& domain, std::string const& domainId, std::stri
         {
             std::memcpy(payload, &index, sizeof(index));
         }
-        grain.validSlices = grain.totalSlices;
-        grain.flags &= ~MXL_GRAIN_FLAG_INVALID;
         grain.index = index;
+        if (patternPartial())
+        {
+            grain.validSlices = grain.totalSlices / 2;
+            grain.flags &= ~MXL_GRAIN_FLAG_INVALID;
+            if (mxlFlowWriterCommitGrain(writer, &grain) != MXL_STATUS_OK)
+            {
+                std::cerr << "commit of half a grain failed\n";
+                return 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        grain.validSlices = grain.totalSlices;
+        // PATTERN_GRAIN_SIZE_DELTA=n: a faulty writer, whose grain headers say n payload bytes more than
+        // the grain files hold.
+        if (char const* delta = std::getenv("PATTERN_GRAIN_SIZE_DELTA"); delta != nullptr)
+        {
+            grain.grainSize = static_cast<std::uint32_t>(static_cast<long long>(grain.grainSize) + std::atoll(delta));
+        }
+        if (patternInvalid(index))
+        {
+            grain.flags |= MXL_GRAIN_FLAG_INVALID;
+        }
+        else
+        {
+            grain.flags &= ~MXL_GRAIN_FLAG_INVALID;
+        }
         if (mxlFlowWriterCommitGrain(writer, &grain) != MXL_STATUS_OK)
         {
             std::cerr << "commit failed\n";
@@ -174,6 +225,100 @@ int writeVideo(std::string const& domain, std::string const& domainId, std::stri
         }
     }
     mxlReleaseFlowWriter(instance, writer);
+    mxlDestroyInstance(instance);
+    return 0;
+}
+
+// Reads every grain of a (mirrored) flow for `seconds` after the first one and counts what a reader sees:
+// valid grains with their own index stamped, grains flagged invalid (how many of them with 0 valid slices,
+// how many with the payload of their own index), valid grains with another payload, and indexes missed.
+int auditFlow(std::string const& domain, std::string const& flowId, int seconds)
+{
+    auto* instance = mxlCreateInstance(domain.c_str(), "");
+    if (instance == nullptr)
+    {
+        return 1;
+    }
+    mxlFlowReader reader = nullptr;
+    for (int i = 0; i < 100 && mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (reader == nullptr)
+    {
+        std::cerr << "no flow " << flowId << " in " << domain << "\n";
+        return 1;
+    }
+    std::uint64_t index = 0;
+    auto const startBy = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (index == 0 && std::chrono::steady_clock::now() < startBy)
+    {
+        mxlFlowRuntimeInfo runtime{};
+        if (mxlFlowReaderGetRuntimeInfo(reader, &runtime) == MXL_STATUS_OK && runtime.headIndex != 0 && runtime.headIndex != UINT64_MAX)
+        {
+            index = runtime.headIndex + 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (index == 0)
+    {
+        std::cerr << "no grain arrived\n";
+        return 1;
+    }
+    long long valid = 0;
+    long long wrong = 0;
+    long long invalid = 0;
+    long long invalidNoSlices = 0;
+    long long invalidOwnPayload = 0;
+    long long missed = 0;
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        mxlGrainInfo info{};
+        std::uint8_t* payload = nullptr;
+        auto const status = mxlFlowReaderGetGrain(reader, index, 100000000, &info, &payload);
+        if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
+        {
+            mxlFlowRuntimeInfo runtime{};
+            mxlFlowReaderGetRuntimeInfo(reader, &runtime);
+            missed += static_cast<long long>(runtime.headIndex - index);
+            index = runtime.headIndex;
+            continue;
+        }
+        if (status != MXL_STATUS_OK)
+        {
+            mxlFlowRuntimeInfo runtime{};
+            if (mxlFlowReaderGetRuntimeInfo(reader, &runtime) == MXL_STATUS_OK && runtime.headIndex != UINT64_MAX && runtime.headIndex > index)
+            {
+                ++missed; // the head went on without this index
+                ++index;
+            }
+            continue;
+        }
+        std::uint64_t stamp = 0;
+        if (payload != nullptr && info.grainSize >= sizeof(stamp))
+        {
+            std::memcpy(&stamp, payload, sizeof(stamp));
+        }
+        if ((info.flags & MXL_GRAIN_FLAG_INVALID) != 0)
+        {
+            ++invalid;
+            invalidNoSlices += info.validSlices == 0 ? 1 : 0;
+            invalidOwnPayload += stamp == index ? 1 : 0;
+        }
+        else if (stamp == index && info.index == index)
+        {
+            ++valid;
+        }
+        else
+        {
+            ++wrong;
+        }
+        ++index;
+    }
+    std::cout << "valid " << valid << " invalid " << invalid << " invalid_no_slices " << invalidNoSlices << " invalid_own_payload " << invalidOwnPayload
+              << " wrong " << wrong << " missed " << missed << "\n";
+    mxlReleaseFlowReader(instance, reader);
     mxlDestroyInstance(instance);
     return 0;
 }
@@ -510,11 +655,135 @@ int followFlow(std::string const& domain, std::string const& flowId, int seconds
     return since > 0 ? 0 : 2;
 }
 
+// Reads a (mirrored) flow for `seconds` and prints one line per second: wall-clock second, new grains with their
+// own index stamped (or samples the head moved on for a continuous flow), re-opens so far and the last read
+// status. With `reopen` it releases the reader on MXL_ERR_FLOW_INVALID and opens the flow again, as a media
+// function has to; without, it keeps the reader it has (a reader that never re-opens).
+int watchFlow(std::string const& domain, std::string const& flowId, int seconds, bool reopen)
+{
+    auto* instance = mxlCreateInstance(domain.c_str(), "");
+    if (instance == nullptr)
+    {
+        return 1;
+    }
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    auto nextLine = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    mxlFlowReader reader = nullptr;
+    mxlFlowConfigInfo config{};
+    bool discrete = true;
+    std::uint64_t index = 0;
+    std::uint64_t head = 0;
+    long long fresh = 0;
+    int reopens = 0;
+    int last = 0;
+    while (std::chrono::steady_clock::now() < end)
+    {
+        if (std::chrono::steady_clock::now() >= nextLine)
+        {
+            nextLine += std::chrono::seconds(1);
+            auto const wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            std::cout << "t=" << wall / 1000 << "." << (wall % 1000) / 100 << " fresh=" << fresh << " reopens=" << reopens << " status=" << last
+                      << std::endl;
+            fresh = 0;
+        }
+        if (reader == nullptr)
+        {
+            if (mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK)
+            {
+                reader = nullptr;
+                last = -1;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            mxlFlowReaderGetConfigInfo(reader, &config);
+            discrete = mxlIsDiscreteDataFormat(static_cast<int>(config.common.format));
+            index = 0;
+            head = 0;
+        }
+        mxlFlowRuntimeInfo runtime{};
+        mxlFlowReaderGetRuntimeInfo(reader, &runtime);
+        mxlStatus status = MXL_STATUS_OK;
+        if (discrete)
+        {
+            if (index == 0)
+            {
+                index = runtime.headIndex != 0 && runtime.headIndex != UINT64_MAX ? runtime.headIndex + 1
+                                                                                  : mxlGetCurrentIndex(&config.common.grainRate) + 1;
+            }
+            mxlGrainInfo info{};
+            std::uint8_t* payload = nullptr;
+            status = mxlFlowReaderGetGrain(reader, index, 100000000, &info, &payload);
+            if (status == MXL_STATUS_OK)
+            {
+                std::uint64_t stamp = 0;
+                if (payload != nullptr && info.grainSize >= sizeof(stamp))
+                {
+                    std::memcpy(&stamp, payload, sizeof(stamp));
+                }
+                fresh += stamp == index ? 1 : 0;
+                ++index;
+            }
+            else if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
+            {
+                index = 0;
+            }
+        }
+        else
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (runtime.headIndex != UINT64_MAX && runtime.headIndex > head)
+            {
+                mxlWrappedMultiBufferSlice slice{};
+                status = mxlFlowReaderGetSamplesNonBlocking(reader, runtime.headIndex, 1, &slice);
+                if (status == MXL_STATUS_OK && head != 0)
+                {
+                    fresh += static_cast<long long>(runtime.headIndex - head);
+                }
+                head = runtime.headIndex;
+            }
+            else
+            {
+                // The head stands still: ask for the next sample, which lets MXL check the flow's file.
+                mxlWrappedMultiBufferSlice slice{};
+                status = mxlFlowReaderGetSamplesNonBlocking(reader, runtime.headIndex == UINT64_MAX ? 1 : runtime.headIndex + 1, 1, &slice);
+            }
+        }
+        last = static_cast<int>(status);
+        if (status == MXL_ERR_FLOW_INVALID)
+        {
+            if (reopen)
+            {
+                mxlReleaseFlowReader(instance, reader);
+                reader = nullptr;
+                reopens += 1;
+            }
+            else
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+    }
+    if (reader != nullptr)
+    {
+        mxlReleaseFlowReader(instance, reader);
+    }
+    mxlDestroyInstance(instance);
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc > 5 && std::string(argv[1]) == "watch")
+    {
+        return watchFlow(argv[2], argv[3], std::atoi(argv[4]), std::atoi(argv[5]) != 0);
+    }
     if (argc > 4 && std::string(argv[1]) == "follow")
     {
         return followFlow(argv[2], argv[3], std::atoi(argv[4]));
+    }
+    if (argc > 4 && std::string(argv[1]) == "audit")
+    {
+        return auditFlow(argv[2], argv[3], std::atoi(argv[4]));
     }
     if (argc > 1 && std::string(argv[1]) == "read")
     {

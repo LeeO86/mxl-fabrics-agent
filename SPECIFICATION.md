@@ -860,7 +860,7 @@ Tabs:
 | `replications_active` | gauge | role (source/destination), provider |
 | `replication_state` | gauge (1) | flow_id, peer, role, state (`pending`, `active`, `error`, `link_down`, `idle`) |
 | `replication_grains_total` | counter | flow_id, peer, role |
-| `replication_bytes_total` | counter | flow_id, peer, role |
+| `replication_bytes_total` | counter | flow_id, peer, role; payload bytes (a grain sent invalid, header only, adds none) |
 | `replication_errors_total` | counter | flow_id, peer, role (no `kind`: errors are counted, not classified) |
 | `replication_restarts_total` | counter | flow_id, peer |
 | `replication_origin_gaps_total` | counter | flow_id, peer; source: origin indexes never written, passed over (since 1.3.1) |
@@ -923,6 +923,15 @@ cleanup (§7.4): `mirror_flow_origin_missing` (info; `domain_id`, `flow_id`,
 Rebuilds (§7.4, §7.5): `mirror_origin_changed` (warn; `domain_id`, `flow_id`,
 `peer`), `mirror_rebuild_requested` (warn; `domain_id`, `flow_id`, `old_inode`,
 `inode`, `readers`, `error`).
+`mirror_flow_vanished` (warn; `domain_id`, `flow_id`, `path`): a mirror flow
+somebody else removed, created again.
+`replication_failing` (warn; `role`, `flow_id`, `failures_60s`, `error`,
+`origin`, and `peer`, `mirror`, `mismatch` on the destination,
+`replication_id`, `provider`, `last_transfer`, `transfers_since_connect` on the
+source): three failures within 60 s; once, then every 10 minutes while it
+lasts. `/api/v1/replications` has `failing`, `origin_layout`, `mirror_layout`,
+`layout_mismatch` and `last_transfer` (README, "A replication that keeps
+failing").
 `fabric_target_closed` (warn; `flow_id`, `provider`, `error`): a destination
 target released after a failed read (§8.4, since 1.7.1).
 `fabric_initiator_closed` (warn; `replication_id`, `flow_id`, `provider`,
@@ -1002,6 +1011,17 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
 - `tests/integration/shutdown.sh`: start, `/readyz` after registration, SIGTERM,
   exit 143, the registry records DELETE, and only this agent's mirror directory
   is removed.
+- `tests/integration/invalid_grains.sh`: an origin with three of four grains
+  committed invalid, then one whose grains are committed in two parts → the
+  mirror has every index, invalid ones with the flag and no valid slice, valid
+  ones with their own payload → `bytes` counts payload bytes only.
+- `tests/integration/mirror_vanished.sh`: the mirror flow, then the mirror
+  domain, is moved away under the agent → `mirror_flow_vanished`, and a reader
+  that opens the mirror afterwards gets the full grain rate.
+- `tests/integration/oversized_grains.sh`: a writer whose grain headers say
+  more payload than the grain files hold → the source refuses the flow, the
+  destination stays up, logs `replication_failing` with both layouts and shows
+  `failing` and `layout_mismatch` in `/api/v1/replications`.
 - `tests/integration/flow_cleanup.sh` (as root, for the reader check): three
   flows in one mirror domain, two origins end → dry run logs and keeps both →
   the unread one is removed → the one a reader maps stays until the reader

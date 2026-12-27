@@ -35,6 +35,7 @@ Two agents on one host (the loopback demo) must use different `WEB_PORT`, `NMOS_
 4. Media functions do not build with `MXL_ENABLE_FABRICS_OFI`.
 5. Readers on a destination should sit at least one grain behind the mirror head (`mxl_fabrics_agent_replication_lag_ms`; `…_lag_grains` counts transfer batches for audio, which can be single samples).
 6. A writer may leave indexes unwritten (one that is late and jumps to the current grain). The source passes over them, and they are invalid on the mirror as on the origin. `mxl_fabrics_agent_replication_origin_gaps_total` counts them.
+7. A grain the origin's writer committed invalid (flag `MXL_GRAIN_FLAG_INVALID`, as a function does that has no picture) goes over as its header only: on the mirror it has the flag, no valid slice, and the payload bytes of an older grain in that slot. A reader has to look at the flag, as on any flow. `replication_bytes_total` and `bytes` count payload bytes, so such a grain adds none (up to 1.7.6 it added a whole grain). A grain committed in parts goes over when it is complete.
 
 mxl-decklink and mxl-st2110-gateway reject an IS-05 activation whose domain is not on disk yet. Use the default `MIRROR_MODE=eager` with them. `on-demand` is for readers that retry domain discovery.
 
@@ -208,7 +209,7 @@ All of these are on `WEB_PORT`.
 | DELETE | `/api/v1/mirrors/{domain_id}` | Remove a mirror domain; 409 while another process maps it |
 | POST | `/api/v1/mirrors/{domain_id}/{flow_id}/rebuild` | Test hook: rebuild one mirror flow so its readers get `MXL_ERR_FLOW_INVALID`; 403 unless `MIRROR_ADMIN_REBUILD=true` |
 | GET | `/api/v1/demand` | Local IS-05 demand |
-| GET | `/api/v1/replications` | Active replications: state, `grains`, `head_index`, `lag_grains` (transfer batches for continuous flows), `lag_ms` (samples ÷ sample rate, or grains × grain period), `origin_gaps`, errors |
+| GET | `/api/v1/replications` | Active replications: state, `grains`, `head_index`, `lag_grains` (transfer batches for continuous flows), `lag_ms` (samples ÷ sample rate, or grains × grain period), `origin_gaps`, errors, `failing` and, when known, `origin_layout`, `mirror_layout`, `layout_mismatch`, `last_transfer` (see "A replication that keeps failing") |
 | POST | `/api/v1/replications` | Peer asks this host to send a flow |
 | DELETE | `/api/v1/replications/{id}/targets/{dest}` | Peer releases a target |
 | GET | `/api/v1/peers` | Peer status: control plane `up`, fabric `link_up`, `link_error`, `fabric_interface` |
@@ -318,6 +319,18 @@ Metrics (labels `domain_id`, `flow_id`, `peer` = source host):
 With `METRICS_PER_FLOW=false` only `mirrors_stale` and an unlabelled `mirror_rebuilds_total` remain. Absent mirrors have no `mirror_stale`, `mirror_state` or age series.
 
 Logs: `mirror_stale` (warn: `domain_id`, `flow_id`, `peer`, `reason`, `last_grain_age_ms`, `stale_after_ms`), `mirror_recovered` (info: the new `state` and `reason`, `stale_ms`; `state=live` is a real recovery), `mirror_rebuilt` (warn: `reason`, `rebuilds`, `old_inode`, `inode`). The same three go out as the SSE event `mirror` with `event` = `stale`, `recovered` or `rebuilt` and the `health` fields.
+
+### A replication that keeps failing
+
+A replication that failed three times within 60 s (a lost connection, a transfer that does not complete, a setup the source refuses) is `failing` in `/api/v1/replications` until 60 s pass without a failure. The log says so once, and again every 10 minutes while it lasts: `replication_failing` (warn) with `role`, `flow_id`, `failures_60s`, `error` and the files of the flow on both sides. Nothing is restarted differently because of it.
+
+- `origin` and `mirror` (`origin_layout`, `mirror_layout` in the API), read from the flow's files: `inode=<data file> ring=<grains> slice=<bytes of a slice> grain_size=<payload bytes in the grain headers> slices=<slices of a whole grain> grain_file=<size of a grain file>`, `a..b` where the grains differ; for an audio flow `inode` and `ring` (samples per channel). The source sends its origin's line with every answer to the destination.
+- `mismatch` (`layout_mismatch`): what does not fit, when something does not, e.g. `an origin grain has 5529600 payload bytes, a mirror grain file holds 2764800`. Empty when the files fit: then the cause is not the size of the flow.
+- On the source also `last_transfer` (index, ring slot, slices and payload bytes of the last grain handed to the fabric) and `transfers_since_connect`. The same slot every time points at one grain file, a spread at the connection.
+
+The source refuses a flow whose grain headers say more payload bytes than the grain files hold (`initiator_failed`, `origin grain headers do not fit their files`; the destination shows it as its error). Up to 1.7.6 it set such a flow up: over `tcp` the destination's agent crashed, over `verbs` the memory registration failed with `Bad address`.
+
+A mirror flow or mirror domain that somebody else removed while the agent writes into it (a clean-up script) is created again on the next pass: `mirror_flow_vanished` (warn; `domain_id`, `flow_id`, `path`), and `last_rebuild_reason` `vanished` in `/api/v1/mirrors`. Readers that had the old flow open get `MXL_ERR_FLOW_INVALID`, as after any rebuild. Up to 1.7.6 the agent went on writing into the deleted files, and nobody could open the flow until the agent restarted.
 
 ### Rebuild rules
 

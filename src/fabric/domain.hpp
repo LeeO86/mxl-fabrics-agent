@@ -55,6 +55,8 @@ struct FabricRow
     int cq_depth = 0;
     bool fallback = false;
     bool closed = false; // destination: the target was released after a failed read and waits to be set up again
+    bool failing = false; // source: three or more lost connections or failed transfers in the last 60 s
+    std::string last_transfer; // source, while failing: the last transfer posted before the last loss
 };
 
 struct ProviderProbe
@@ -88,6 +90,7 @@ public:
 
     bool ensureWriter(std::string const& flowDefJson, std::string* error);
     void releaseWriter(std::string const& flowId);
+    bool hasWriter(std::string const& flowId);
     bool commitPattern(std::string const& flowId, std::uint64_t* index, std::string* error);
     std::uint64_t headIndex(std::string const& flowId);
 
