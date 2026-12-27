@@ -4,6 +4,10 @@
 #include "config/store.hpp"
 #include "util/uuid.hpp"
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 using namespace mfa;
 
 std::map<std::string, std::string> baseValues()
@@ -172,4 +176,27 @@ TEST_CASE("fabric ACK timeout, retry count and audio pass interval")
         wrong[key] = bad;
         CHECK_THROWS_AS(parseConfig(wrong), ConfigError);
     }
+}
+
+TEST_CASE("a config file that cannot be written whole keeps the last good one")
+{
+    auto const dir = std::filesystem::temp_directory_path() / "mfa-config-full";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    auto const file = (dir / "config.json").string();
+    auto values = baseValues();
+    values["AGENT_CONFIG_FILE"] = file;
+    ConfigStore store(parseConfig(values), {}, {});
+    store.updateFile({{"MIRROR_MODE", "on-demand"}});
+    std::stringstream good;
+    good << std::ifstream(file).rdbuf();
+    CHECK(good.str().find("on-demand") != std::string::npos);
+    // The temporary file on a full disk: every write to /dev/full fails with "no space left".
+    std::filesystem::create_symlink("/dev/full", file + ".tmp");
+    CHECK_THROWS_AS(store.updateFile({{"MIRROR_MODE", "eager"}}), ConfigError);
+    REQUIRE(std::filesystem::is_regular_file(std::filesystem::symlink_status(file)));
+    std::stringstream after;
+    after << std::ifstream(file).rdbuf();
+    CHECK(after.str() == good.str());
+    std::filesystem::remove_all(dir);
 }
