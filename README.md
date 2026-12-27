@@ -370,4 +370,8 @@ Watch `mxl_fabrics_agent_mirror_stale` and `increase(mxl_fabrics_agent_mirror_re
 
 The platform runs one agent per node as a DaemonSet on the host network. Host networking is required for RDMA and for the fabric addresses in the peer map. `deploy/mxl-fabrics-agent.yaml` shows the contract: no `hostIPC`, `hostPID`, `SYS_PTRACE` and an unconfined AppArmor profile for the mirror reader check, `IPC_LOCK` for memory registration, the MXL root hostPath at `/Volumes/mxl`, a writable `/config` volume, probes on `/livez` and `/readyz`, and `terminationGracePeriodSeconds` greater than `SHUTDOWN_TIMEOUT_S`.
 
+The image runs with a read-only root file system. Writable must be: the MXL root, the `/config` volume (state and the config file) and a temporary directory at `/tmp` (16 MB is enough: the provider probe at start and the peer test put a small MXL domain there; without it the agent exits at start). With all capabilities dropped and no privilege escalation the agent starts and replicates over `tcp`; `RT_PRIORITY` then stays off, and the mirror reader check answers "incomplete" without `hostPID`, so mirrors with a reader check are kept.
+
+How the agent stands against the media function contract, id by id: [docs/contract-conformance.md](docs/contract-conformance.md).
+
 Set `NMOS_HOST_ADDRESS` to the node IP, `NMOS_DNS_SD=false`, and `NMOS_REGISTRY_PORT` to the platform registration port (the query port defaults to that port plus 1). Set `LOCAL_NODE_CIDRS` to the node's pod CIDR. Set `MXL_CLEANUP_ON_EXIT=true` so this node's mirrors disappear on shutdown, or `false` so readers on the node keep their mirror flows across an agent restart. Leave `NMOS_SEED` unset to keep the existing node id, which is UUIDv5 of `HOST_ID`. Setting `NMOS_SEED` changes that id.
