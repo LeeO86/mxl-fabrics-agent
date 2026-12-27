@@ -147,6 +147,8 @@ say "destination: $line"
 for want in '"role":"destination"' 'an origin grain header says ' 'payload bytes, its file holds 5529600' '"origin":"inode=' '"mirror":"inode='; do
   [[ "$line" == *"$want"* ]] || { show; fail "replication_failing lacks $want"; }
 done
+# The destination starts the replication anew when the source's agent is back: three failures again.
+for ((i = 0; i < 75; i++)); do reps_b | grep -q '"failing":true' && break; sleep 0.2; done
 reps_b | grep -q '"failing":true' || { show; fail "/api/v1/replications does not say failing"; }
 reps_b | grep -q '"layout_mismatch":"an origin grain header says' || { show; fail "/api/v1/replications has no layout_mismatch"; }
 sleep 5
