@@ -85,6 +85,7 @@ python3 "$ROOT/tests/integration/fake_nmos.py" 18981 18980 >"$BASE/nmos.log" 2>&
 NMOS=$!
 PIDS+=($NMOS)
 wait_for 30 '200 *"nmos_registered":true*' || { show; fail "with the registry: $(readyz)"; }
+for ((i = 0; i < 25; i++)); do [[ "$(gauge)" == 1 ]] && break; sleep 0.2; done
 [[ "$(gauge)" == 1 ]] || fail "nmos_registered gauge is '$(gauge)', expected 1"
 say "registered: $(readyz)"
 
