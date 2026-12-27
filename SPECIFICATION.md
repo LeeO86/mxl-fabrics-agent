@@ -932,6 +932,9 @@ Rebuilds (§7.4, §7.5): `mirror_origin_changed` (warn; `domain_id`, `flow_id`,
 `inode`, `readers`, `error`).
 `mirror_flow_vanished` (warn; `domain_id`, `flow_id`, `path`): a mirror flow
 somebody else removed, created again.
+`mirror_grain_headers_repaired` (warn; `domain_id`, `flow_id`, `peer`,
+`grains`): payload sizes in the mirror's grain headers set back to what the
+files hold, before a target set-up.
 `replication_failing` (warn; `role`, `flow_id`, `failures_60s`, `error`,
 `origin`, and `peer`, `mirror`, `mismatch` on the destination,
 `replication_id`, `provider`, `last_transfer`, `transfers_since_connect` on the
@@ -1025,6 +1028,10 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
 - `tests/integration/mirror_vanished.sh`: the mirror flow, then the mirror
   domain, is moved away under the agent → `mirror_flow_vanished`, and a reader
   that opens the mirror afterwards gets the full grain rate.
+- `tests/integration/short_headers.sh`: a writer whose grain headers say less
+  payload than the files hold → the mirror's headers follow → a new, correct
+  origin flow → the headers are repaired before the new target and the mirror
+  gets the full rate.
 - `tests/integration/oversized_grains.sh`: a writer whose grain headers say
   more payload than the grain files hold → the source refuses the flow, the
   destination stays up, logs `replication_failing` with both layouts and shows

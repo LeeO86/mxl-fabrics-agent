@@ -318,7 +318,17 @@ TEST_CASE("grains that do not fit are named")
     }
     auto const mixed = readFlowLayout(dir);
     CHECK(layoutText(mixed).find("grain_size=2764800..5529600") != std::string::npos);
-    CHECK(layoutMismatch(mixed, origin) == "the origin's grain headers differ (grain_size 2764800..5529600, slices 1080)");
+    CHECK(layoutMismatch(mixed, origin) == "an origin grain header says 2764800 payload bytes, its file holds 5529600");
+    // What MXL Fabrics copies into the mirror: a target set up from these headers is too short for a whole grain.
+    CHECK(layoutMismatch(origin, mixed) == "a mirror grain header says 2764800 payload bytes, its file holds 5529600");
+    // The headers are put back to what the files hold: the one changed, then none.
+    CHECK(repairGrainHeaders(dir) == 1);
+    CHECK(repairGrainHeaders(dir) == 0);
+    auto const repaired = readFlowLayout(dir);
+    CHECK(repaired.grainSizeMin == 5529600);
+    CHECK(repaired.grainSizeMax == 5529600);
+    CHECK(layoutMismatch(origin, repaired).empty());
+    CHECK(repairGrainHeaders("/nonexistent/flow.mxl-flow") == 0);
     CHECK(parseLayoutText(layoutText(mixed)).grainSizeMin == half);
     removeFlows();
 }

@@ -122,6 +122,7 @@ private:
         FailureWindow failures;      // restarts, failed target set-ups and refused requests
         std::string origin_layout;   // from the source's handshake answer
         std::string mirror_layout;   // read when the target is set up and when a failure is logged
+        std::string target_layout;   // the mirror's files when the target was set up: what its regions hold
     };
 
     // One more failure of a destination replication; after three in 60 s one replication_failing line with the
