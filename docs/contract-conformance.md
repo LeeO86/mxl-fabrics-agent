@@ -1,7 +1,7 @@
 # Contract conformance
 
 This table compares mxl-fabrics-agent with the media function contract (draft of 2026-12-27), one row per requirement id, in the order of the contract.
-Date: 2026-12-27. Agent version: 1.7.6 plus the unreleased changes in `CHANGELOG.md`.
+Date: 2026-12-27. Agent version: 1.8.0.
 Status: `met` = evidence in this repository was looked at; `gap` = not met, or no evidence ("not tested" means only a test could show it and none is in the repository); `partly` = split, the missing part is named; `not applicable` = cannot apply to this agent, with the reason.
 The agent is a replication agent: one per host, it reads origin flows and writes mirror flows. It has one NMOS node, no device, no senders, no receivers, no previews, no tally, no GPU use.
 Paths are relative to the repository root. "Not tested" never means a test failed.
