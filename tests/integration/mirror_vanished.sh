@@ -128,5 +128,10 @@ new_reader "mirror flow removed"
 mv "$MIRROR" "$BASE/gone/domain"
 new_reader "mirror domain removed"
 (( $(grep -c '"mirror_flow_vanished"' "$LOGB") == 2 )) || { show; fail "expected a second mirror_flow_vanished"; }
+# Only the files go, the flow's directory stays (a clean-up by age, an interrupted removal).
+mkdir "$BASE/gone/files"
+mv "$MIRROR/$FLOW_ID.mxl-flow/data" "$MIRROR/$FLOW_ID.mxl-flow/grains" "$BASE/gone/files/"
+new_reader "mirror files removed"
+(( $(grep -c '"mirror_flow_vanished"' "$LOGB") == 3 )) || { show; fail "expected a third mirror_flow_vanished"; }
 curl -sf --max-time 2 http://127.0.0.1:18192/api/v1/mirrors | grep -q '"last_rebuild_reason":"vanished"' || fail "the mirror's last_rebuild_reason is not 'vanished'"
 say "passed"

@@ -292,6 +292,7 @@ struct InitiatorSlot
     std::string lastTransfer;
     std::string lostTransfer;
     std::uint64_t grainsAtConnect = 0;
+    std::string setupLayout; // the origin's files when the initiator was set up: what its regions hold
 };
 
 } // namespace
@@ -745,6 +746,7 @@ public:
         slot.initiator = initiator;
         slot.reader = reader;
         slot.inode = inode;
+        slot.setupLayout = layoutText(readFlowLayout((std::filesystem::path(path_) / (slot.flowId + ".mxl-flow")).string()));
         slot.info = info;
         slot.continuous = !mxlIsDiscreteDataFormat(static_cast<int>(info.common.format));
         return true;
@@ -1092,11 +1094,11 @@ private:
         {
             return;
         }
-        auto const flowDir = (std::filesystem::path(path_) / (slot.flowId + ".mxl-flow")).string();
+        auto const origin = readFlowLayout((std::filesystem::path(path_) / (slot.flowId + ".mxl-flow")).string());
         log::warn("replication_failing",
             {{"role", "source"}, {"replication_id", key}, {"flow_id", slot.flowId}, {"provider", slot.provider},
-                {"failures_60s", std::to_string(slot.losses.count(now))}, {"error", error}, {"origin", layoutText(readFlowLayout(flowDir))},
-                {"last_transfer", slot.lastTransfer}, {"transfers_since_connect", std::to_string(slot.grains - slot.grainsAtConnect)}});
+                {"failures_60s", std::to_string(slot.losses.count(now))}, {"error", error}, {"origin", layoutText(origin)},
+                {"origin_at_setup", slot.setupLayout}, {"mismatch", layoutMismatch(origin, FlowLayout{})}, {"last_transfer", slot.lastTransfer}, {"transfers_since_connect", std::to_string(slot.grains - slot.grainsAtConnect)}});
     }
 
     // The initiator twin of closeFailedTarget. In MXL 218ddaa an RC initiator endpoint whose activation throws
@@ -1322,7 +1324,9 @@ private:
         }
         slot.lastTransfer = "index=" + std::to_string(slot.nextIndex) + " slot=" +
                             std::to_string(slot.nextIndex % std::max<std::uint32_t>(slot.info.discrete.grainCount, 1)) +
-                            " slices=" + std::to_string(end) + " payload_bytes=" + std::to_string(end != 0 ? info.grainSize : 0);
+                            " slices=0.." + std::to_string(end) + "/" + std::to_string(info.totalSlices) +
+                            " payload_bytes=" + std::to_string(end != 0 ? info.grainSize : 0) + " valid_slices=" +
+                            std::to_string(info.validSlices) + " flags=" + std::to_string(info.flags);
         slot.nextIndex += 1;
         slot.transferStart = std::chrono::steady_clock::now();
         slot.awaitingCompletion = true;

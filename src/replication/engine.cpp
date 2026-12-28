@@ -370,10 +370,11 @@ void ReplicationEngine::noteFailure(DestState& state, PullRequest const& pull)
     {
         return;
     }
+    // The mirror now, and as it was when the target was set up (what the target's regions hold).
     state.mirror_layout = layoutText(readFlowLayout(pull.mirror_path + "/" + pull.flow_id + ".mxl-flow"));
     log::warn("replication_failing",
         {{"role", "destination"}, {"peer", pull.peer}, {"flow_id", pull.flow_id}, {"failures_60s", std::to_string(state.failures.count(now))},
-            {"error", state.last_error}, {"origin", state.origin_layout}, {"mirror", state.mirror_layout},
+            {"error", state.last_error}, {"origin", state.origin_layout}, {"mirror", state.mirror_layout}, {"mirror_at_setup", state.target_layout},
             {"mismatch", layoutMismatch(parseLayoutText(state.origin_layout), parseLayoutText(state.mirror_layout))}});
 }
 
@@ -553,6 +554,15 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
                 }
             }
             ep.service = std::to_string(port);
+            // MXL Fabrics registers each mirror grain with the payload size in its header, and every grain that
+            // arrives brings the origin's header. Headers that say less than the files hold (a writer that
+            // commits another size, an origin with smaller grains before) left the new target too short for a
+            // whole grain: over verbs the NIC then refused every one, whatever was renewed on the source (1.7.6).
+            if (auto const fixed = repairGrainHeaders(pull.mirror_path + "/" + pull.flow_id + ".mxl-flow"); fixed != 0)
+            {
+                log::warn("mirror_grain_headers_repaired",
+                    {{"domain_id", pull.domain_id}, {"flow_id", pull.flow_id}, {"peer", pull.peer}, {"grains", std::to_string(fixed)}});
+            }
             auto const setup = dom->setupTarget(key, pull.flow_id, ep, 256);
             if (!setup.ok)
             {
@@ -571,6 +581,7 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
             }
             state.target_info = setup.target_info;
             state.mirror_layout = layoutText(readFlowLayout(pull.mirror_path + "/" + pull.flow_id + ".mxl-flow"));
+            state.target_layout = state.mirror_layout;
             state.seen_grains = 0;
             state.progress_at = std::chrono::steady_clock::now();
             state.provider = setup.provider_used;
@@ -588,6 +599,7 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
         body["flow_id"] = picojson::value(pull.flow_id);
         body["dest_host_id"] = picojson::value(cfg_.host_id);
         body["target_info"] = picojson::value(state.target_info);
+        body["mirror_layout"] = picojson::value(state.target_layout);
         auto const response = httpRequest("POST", pull.control_url + "/replications", picojson::value(body).serialize());
         if (response.status != 200 && response.status != 201)
         {
@@ -613,6 +625,16 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
             state.source_error = state.state == "error";
             state.last_error = json::asString(obj, "error").value_or(""); // the source's reason (1.3.0)
             state.origin_layout = json::asString(obj, "origin_layout").value_or(state.origin_layout);
+            // A connection the source loses again and again: this side's target goes back to listening each
+            // time and reports nothing, so the source's word counts as the failure here.
+            if (auto const failing = obj.find("failing"); failing != obj.end() && failing->second.is<bool>() && failing->second.get<bool>())
+            {
+                if (state.last_error.empty())
+                {
+                    state.last_error = "the source keeps losing the connection";
+                }
+                noteFailure(state, pull);
+            }
             if (auto const head = obj.find("origin_head"); head != obj.end() && head->second.is<double>())
             {
                 auto const value = static_cast<std::uint64_t>(head->second.get<double>());
@@ -681,6 +703,19 @@ PostResult ReplicationEngine::post(PostRequest const& request, std::string const
         log::warn("initiator_failed", {{"flow_id", request.flow_id}, {"error", "origin grain headers do not fit their files"}});
         return failed("origin grain headers do not fit their files");
     }
+    // The same for grains larger than the regions of the destination's target: every whole grain would be
+    // refused by the destination (over verbs by its NIC), again and again.
+    if (auto const mirror = parseLayoutText(request.mirror_layout); mirror.fileMax != 0 && layout.grainSizeMax > mirror.grainSizeMin)
+    {
+        auto const text = "origin grains have " + std::to_string(layout.grainSizeMax) + " payload bytes, the target's grains hold " +
+                          std::to_string(mirror.grainSizeMin);
+        log::warn("initiator_failed", {{"flow_id", request.flow_id}, {"peer", request.dest_host_id}, {"error", text}});
+        result.status = 500;
+        result.state = "error";
+        result.error = text;
+        dropIfIdle(domainPath, request.flow_id);
+        return result;
+    }
     dom = domain(domainPath, request.flow_id);
     if (!dom || !dom->ok())
     {
@@ -710,6 +745,7 @@ PostResult ReplicationEngine::post(PostRequest const& request, std::string const
                 result.state = row.state;
             }
             result.error = row.last_error;
+            result.failing = row.failing;
         }
     }
     std::lock_guard const lock{mu_};

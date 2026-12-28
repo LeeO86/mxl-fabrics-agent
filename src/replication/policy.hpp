@@ -71,6 +71,11 @@ struct FlowLayout
 // Reads the layout from a flow's directory (`<domain>/<flow id>.mxl-flow`).
 FlowLayout readFlowLayout(std::string const& flowDir);
 
+// Sets the payload size in every grain header of a mirror flow to what its grain file holds, and returns the
+// headers changed. MXL Fabrics registers each grain of a target with the size in its header and copies the
+// origin's header there with every grain: a header that says less leaves a region too short for a whole grain.
+std::size_t repairGrainHeaders(std::string const& flowDir);
+
 // One line for the log and the API, e.g. "inode=42 ring=50 slice=5120 grain_size=5529600 slices=1080
 // grain_file=5537792"; "a..b" where the grains differ. Empty without a flow.
 std::string layoutText(FlowLayout const& layout);
