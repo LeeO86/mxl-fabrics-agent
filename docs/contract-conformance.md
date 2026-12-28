@@ -153,7 +153,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 | MF-HLT-1 | partly | `/livez` is 200 and depends on nothing external (`Controller::handle()` in `src/reconcile/controller.cpp`). Missing: it does not look at the replication engine, it only shows that the process answers |
 | MF-HLT-2 | met | 200 once the node was registered at least once since the start (latch in memory), 503 with `reason` before; a lost registry shows as `nmos_registered` in the body and the gauge `mxl_fabrics_agent_nmos_registered` (`/readyz` in `src/reconcile/controller.cpp`); `tests/integration/readyz.sh` |
 | MF-HLT-3 | met | Readiness does not look at peers, flows or replications (`/readyz` in `src/reconcile/controller.cpp`; SPECIFICATION.md §12.1) |
-| MF-HLT-4 | gap | Answer within 3 s under load: not tested. By design each request has its own thread (`src/ops/httpserver.cpp`) |
+| MF-HLT-4 | partly | Each request has its own thread (`src/ops/httpserver.cpp`). Run by hand on 2026-12-28: with 1200 open connections that send nothing `/livez` answers (a request must arrive within 10 s, at most 256 connections at once). Answer time under replication load: not tested |
 | MF-HLT-5 | partly | After the listener is up, `/livez` is 200 and `/readyz` is 503 `starting` (`src/reconcile/controller.cpp`). Missing: the fabric provider probe with its retries (up to about 8 s) runs before the listener starts (`src/main.cpp`), so nothing answers during it |
 | MF-HLT-6 | met | Exit codes 0, 75, 78, 143: SPECIFICATION.md §12.6, README "Exit codes", `src/main.cpp`; 143 in `tests/integration/shutdown.sh` |
 
@@ -361,7 +361,7 @@ Every `gap` and `partly` row, one line each.
 - MF-NET-4 (partly): no test on an isolated container network.
 - MF-NET-7 (partly): UI paths start at the root, no sub-path; not tested behind an HTTPS proxy.
 - MF-HLT-1 (partly): `/livez` does not look at the replication engine.
-- MF-HLT-4 (gap): answer time under load not tested.
+- MF-HLT-4 (partly): health answers with 1200 idle connections open; answer time under replication load not tested.
 - MF-HLT-5 (partly): the fabric provider probe runs before the HTTP listener.
 - MF-SHD-1 (partly): with `MXL_CLEANUP_ON_EXIT=false` mirror writers are not released, on purpose.
 - MF-SHD-5 (gap): recovery after SIGKILL not tested.
