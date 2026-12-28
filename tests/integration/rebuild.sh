@@ -101,8 +101,8 @@ wait_http() {
   done
   return 1
 }
-wait_http "http://127.0.0.1:$WEB_A/livez" 150 || fail "agent A did not start"
-wait_http "http://127.0.0.1:$WEB_B/livez" 150 || fail "agent B did not start"
+wait_http "http://127.0.0.1:$WEB_A/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent A did not start"; }
+wait_http "http://127.0.0.1:$WEB_B/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent B did not start"; }
 say "agents up"
 
 inode() { stat -c %i "$DATA" 2>/dev/null || echo 0; }

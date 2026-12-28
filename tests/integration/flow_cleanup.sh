@@ -130,8 +130,8 @@ dump() {
   echo; ls -la "$MIRROR" 2>/dev/null || true
 }
 
-wait_http "http://127.0.0.1:$WEB_A/livez" 150 || fail "agent A did not start"
-wait_http "http://127.0.0.1:$WEB_B/livez" 150 || fail "agent B did not start"
+wait_http "http://127.0.0.1:$WEB_A/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent A did not start"; }
+wait_http "http://127.0.0.1:$WEB_B/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent B did not start"; }
 # Dry run first, through the runtime configuration (an environment value could not be changed later).
 curl -sf --max-time 2 -X PUT "http://127.0.0.1:$WEB_B/api/v1/config" -d '{"MIRROR_CLEANUP_DRY_RUN":true}' >/dev/null \
   || fail "could not set MIRROR_CLEANUP_DRY_RUN"

@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "fabric/domain.hpp"
 #include "replication/handshake.hpp"
+#include "replication/policy.hpp"
 
 #include <chrono>
 #include <map>
@@ -49,6 +50,11 @@ struct ReplicaView
     std::string last_error;
     bool fallback = false;
     int cq_depth = 0;
+    bool failing = false;        // three or more failures in the last 60 s
+    std::string origin_layout;   // destination: the origin's files as the source reports them (layoutText)
+    std::string mirror_layout;   // destination: the mirror's files
+    std::string layout_mismatch; // destination: why the origin's grains do not fit the mirror, empty when they do
+    std::string last_transfer;   // source, while failing: the last transfer posted before the connection was lost
 };
 
 struct LaneStatsSnapshot
@@ -83,6 +89,8 @@ public:
     void releaseAll(bool keepFlows = false);
     bool ensureWriter(std::string const& path, std::string const& flowDef, std::string* error);
     void releaseWriter(std::string const& path, std::string const& flowId);
+    // The agent holds a writer for this mirror flow (nothing is opened).
+    bool hasWriter(std::string const& path, std::string const& flowId) const;
     // Before a mirror flow is rebuilt: drops its destination targets (and the sources' connections to them),
     // so the next setPulls sets up new ones on the new writer, then releases the agent's writer.
     void resetMirrorFlow(std::string const& path, std::string const& domainId, std::string const& flowId);
@@ -111,8 +119,14 @@ private:
         bool link_down = false;                                // torn down for a dead local fabric link
         bool fallback = false;
         std::string provider;
+        FailureWindow failures;      // restarts, failed target set-ups and refused requests
+        std::string origin_layout;   // from the source's handshake answer
+        std::string mirror_layout;   // read when the target is set up and when a failure is logged
     };
 
+    // One more failure of a destination replication; after three in 60 s one replication_failing line with the
+    // files of origin and mirror (then every 10 minutes while it goes on).
+    void noteFailure(DestState& state, PullRequest const& pull);
     std::string endpointFor(std::string const& peer, std::string* provider, bool* fallback) const;
     FabricEndpoint endpoint(std::string const& peer) const;
     // The lane if it exists (nothing is opened).

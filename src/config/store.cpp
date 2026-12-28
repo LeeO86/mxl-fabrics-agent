@@ -3,9 +3,11 @@
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 
+#include <fcntl.h>
 #include <fstream>
 #include <filesystem>
 #include <set>
+#include <unistd.h>
 
 namespace mfa
 {
@@ -234,6 +236,17 @@ void ConfigStore::persistUnlocked()
             throw ConfigError("cannot write " + tmp);
         }
         out << picojson::value(obj).serialize(true);
+        out.flush();
+        // A write that failed (full disk) must not replace the good file. 1.7.6 renamed whatever was there.
+        if (!out)
+        {
+            throw ConfigError("cannot write " + tmp);
+        }
+    }
+    if (int const fd = ::open(tmp.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0)
+    {
+        ::fsync(fd);
+        ::close(fd);
     }
     std::filesystem::rename(tmp, path);
     log::info("config_saved", {{"path", path.string()}});

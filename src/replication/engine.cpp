@@ -324,6 +324,12 @@ void ReplicationEngine::releaseWriter(std::string const& path, std::string const
     dropIfIdle(path, flowId);
 }
 
+bool ReplicationEngine::hasWriter(std::string const& path, std::string const& flowId) const
+{
+    auto dom = findLane(path, flowId);
+    return dom && dom->hasWriter(flowId);
+}
+
 void ReplicationEngine::resetMirrorFlow(std::string const& path, std::string const& domainId, std::string const& flowId)
 {
     auto const suffix = "/" + domainId + "/" + flowId;
@@ -354,6 +360,21 @@ void ReplicationEngine::resetMirrorFlow(std::string const& path, std::string con
         }
     }
     releaseWriter(path, flowId);
+}
+
+void ReplicationEngine::noteFailure(DestState& state, PullRequest const& pull)
+{
+    auto const now = std::chrono::steady_clock::now();
+    state.failures.note(now);
+    if (!state.failures.logDue(now))
+    {
+        return;
+    }
+    state.mirror_layout = layoutText(readFlowLayout(pull.mirror_path + "/" + pull.flow_id + ".mxl-flow"));
+    log::warn("replication_failing",
+        {{"role", "destination"}, {"peer", pull.peer}, {"flow_id", pull.flow_id}, {"failures_60s", std::to_string(state.failures.count(now))},
+            {"error", state.last_error}, {"origin", state.origin_layout}, {"mirror", state.mirror_layout},
+            {"mismatch", layoutMismatch(parseLayoutText(state.origin_layout), parseLayoutText(state.mirror_layout))}});
 }
 
 void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
@@ -499,6 +520,11 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
                                                            {"error", state.source_error ? state.last_error : row.last_error}});
                     dom->destroyTarget(key);
                     state.target_info.clear();
+                    if (state.last_error.empty())
+                    {
+                        state.last_error = row.last_error;
+                    }
+                    noteFailure(state, pull);
                     state.source_error = false;
                     state.restarts += 1;
                     state.stalls += 1;
@@ -540,9 +566,11 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
                 state.backoff = nextBackoff(state.backoff);
                 state.next_attempt = std::chrono::steady_clock::now() + state.backoff;
                 state.restarts += 1;
+                noteFailure(state, pull);
                 continue;
             }
             state.target_info = setup.target_info;
+            state.mirror_layout = layoutText(readFlowLayout(pull.mirror_path + "/" + pull.flow_id + ".mxl-flow"));
             state.seen_grains = 0;
             state.progress_at = std::chrono::steady_clock::now();
             state.provider = setup.provider_used;
@@ -565,11 +593,14 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
         {
             state.state = "error";
             state.source_error = false;
-            auto const reason = json::asString(json::objectOrEmpty(json::parse(response.body)), "error").value_or("");
+            auto const answer = json::objectOrEmpty(json::parse(response.body));
+            auto const reason = json::asString(answer, "error").value_or("");
             state.last_error = !response.error.empty() ? response.error
                                                        : "http " + std::to_string(response.status) + (reason.empty() ? "" : ": " + reason);
+            state.origin_layout = json::asString(answer, "origin_layout").value_or(state.origin_layout);
             state.backoff = nextBackoff(state.backoff);
             state.next_attempt = std::chrono::steady_clock::now() + state.backoff;
+            noteFailure(state, pull);
             continue;
         }
         state.last_error.clear(); // the peer answered: an earlier "recv" or "http 500" is over
@@ -581,6 +612,7 @@ void ReplicationEngine::setPulls(std::vector<PullRequest> const& pulls)
             state.state = json::asString(obj, "state").value_or("pending");
             state.source_error = state.state == "error";
             state.last_error = json::asString(obj, "error").value_or(""); // the source's reason (1.3.0)
+            state.origin_layout = json::asString(obj, "origin_layout").value_or(state.origin_layout);
             if (auto const head = obj.find("origin_head"); head != obj.end() && head->second.is<double>())
             {
                 auto const value = static_cast<std::uint64_t>(head->second.get<double>());
@@ -625,16 +657,30 @@ PostResult ReplicationEngine::post(PostRequest const& request, std::string const
             return result;
         }
     }
+    // The origin's files go back with every answer: the destination compares them with its mirror.
+    auto const layout = readFlowLayout(domainPath + "/" + request.flow_id + ".mxl-flow");
+    result.origin_layout = layoutText(layout);
     std::shared_ptr<FabricDomain> dom;
     // A failure goes back with its reason, which the destination shows. A lane left empty goes.
     auto failed = [&](std::string const& error) {
         result.status = 500;
         result.state = "error";
         result.error = error;
+        if (auto const hint = layoutMismatch(layout, FlowLayout{}); !hint.empty())
+        {
+            result.error += " (" + hint + ")";
+        }
         dom.reset();
         dropIfIdle(domainPath, request.flow_id);
         return result;
     };
+    // 1.7.6 set such a flow up: over tcp the oversized write crashed the destination's agent, over verbs
+    // the memory registration failed with "Bad address".
+    if (layout.oversized())
+    {
+        log::warn("initiator_failed", {{"flow_id", request.flow_id}, {"error", "origin grain headers do not fit their files"}});
+        return failed("origin grain headers do not fit their files");
+    }
     dom = domain(domainPath, request.flow_id);
     if (!dom || !dom->ok())
     {
@@ -730,6 +776,13 @@ std::vector<ReplicaView> ReplicationEngine::status() const
         linksDown = linksDown_;
     }
     std::vector<ReplicaView> out;
+    auto const now = std::chrono::steady_clock::now();
+    auto fill = [&](ReplicaView& view, DestState const& state) {
+        view.failing = state.failures.failing(now);
+        view.origin_layout = state.origin_layout;
+        view.mirror_layout = state.mirror_layout;
+        view.layout_mismatch = layoutMismatch(parseLayoutText(state.origin_layout), parseLayoutText(state.mirror_layout));
+    };
     for (auto const& dom : lanes())
     {
         for (auto const& row : dom->rows())
@@ -749,6 +802,8 @@ std::vector<ReplicaView> ReplicationEngine::status() const
             view.last_error = row.last_error;
             view.fallback = row.fallback;
             view.cq_depth = row.cq_depth;
+            view.failing = row.failing;
+            view.last_transfer = row.last_transfer;
             view.lag = static_cast<std::int64_t>(row.behind);
             view.lag_ms = row.behind_ms;
             if (auto const down = linksDown.find(row.peer); row.role == "source" && down != linksDown.end())
@@ -768,6 +823,7 @@ std::vector<ReplicaView> ReplicationEngine::status() const
             {
                 view.state = state.state == "active" ? view.state : state.state;
                 view.restarts = state.restarts;
+                fill(view, state);
                 // Nobody writes the origin flow (no writer, or its head has not moved for 2 s): the
                 // mirror is not behind, although the TAI index runs on.
                 if (!state.source_active ||
@@ -804,6 +860,7 @@ std::vector<ReplicaView> ReplicationEngine::status() const
             }
             view.state = state.state;
             view.restarts = state.restarts;
+            fill(view, state);
             view.last_error = state.last_error;
             view.provider = state.provider;
             view.fallback = state.fallback;

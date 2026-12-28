@@ -286,6 +286,12 @@ struct InitiatorSlot
     // The target info each target was added with, to recognise a repeated request.
     std::map<std::string, std::string> targetTexts;
     std::uint64_t entryBytes = 0; // smallest bounce buffer entry of the targets (continuous flows), 0 = unknown
+    // For replication_failing: the lost connections and failed transfers of the last 60 s, the last transfer
+    // posted, and the transfers posted when the connection came up.
+    FailureWindow losses;
+    std::string lastTransfer;
+    std::string lostTransfer;
+    std::uint64_t grainsAtConnect = 0;
 };
 
 } // namespace
@@ -524,6 +530,11 @@ public:
             mxlReleaseFlowWriter(instance_, it->second.writer);
         }
         writers_.erase(it);
+    }
+
+    bool hasWriter(std::string const& flowId) const
+    {
+        return writers_.count(flowId) != 0;
     }
 
     std::uint64_t headIndex(std::string const& flowId)
@@ -1069,6 +1080,25 @@ private:
         log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
     }
 
+    // A lost connection or a transfer that does not complete. From the third in 60 s the row shows `failing`,
+    // and one replication_failing line (then one every 10 minutes) carries what the transfers take from the
+    // origin's files and the last transfer posted: a row of identical restarts is then read with one look.
+    void noteLoss(std::string const& key, InitiatorSlot& slot, std::string const& error)
+    {
+        auto const now = std::chrono::steady_clock::now();
+        slot.losses.note(now);
+        slot.lostTransfer = slot.lastTransfer;
+        if (!slot.losses.logDue(now))
+        {
+            return;
+        }
+        auto const flowDir = (std::filesystem::path(path_) / (slot.flowId + ".mxl-flow")).string();
+        log::warn("replication_failing",
+            {{"role", "source"}, {"replication_id", key}, {"flow_id", slot.flowId}, {"provider", slot.provider},
+                {"failures_60s", std::to_string(slot.losses.count(now))}, {"error", error}, {"origin", layoutText(readFlowLayout(flowDir))},
+                {"last_transfer", slot.lastTransfer}, {"transfers_since_connect", std::to_string(slot.grains - slot.grainsAtConnect)}});
+    }
+
     // The initiator twin of closeFailedTarget. In MXL 218ddaa an RC initiator endpoint whose activation throws
     // (fi_ep_bind or fi_connect fails) keeps a moved-from Idle state, and the next MakeProgress calls
     // fi_ep_bind on a null endpoint (SIGSEGV, docs/upstream-rctarget-accept-crash.md). The initiator is
@@ -1093,6 +1123,7 @@ private:
         slot.errors += 1;
         slot.lastError = error + " (initiator closed)";
         slot.state = "error";
+        noteLoss(key, slot, error);
     }
 
     void pumpInitiator(std::string const& key, InitiatorSlot& slot)
@@ -1141,6 +1172,7 @@ private:
             slot.errors += 1;
             slot.lastError = "connection shut down (failed transfer or closed by the destination)";
             log::warn("source_connection_lost", {{"replication_id", key}, {"flow_id", slot.flowId}});
+            noteLoss(key, slot, slot.lastError);
             return;
         }
         if (progress == MXL_ERR_NOT_READY)
@@ -1159,6 +1191,7 @@ private:
                 slot.errors += 1;
                 slot.lastError = "no transfer completed for 2 s";
                 slot.state = "error";
+                noteLoss(key, slot, slot.lastError);
             }
             return;
         }
@@ -1167,7 +1200,10 @@ private:
             closeFailedInitiator(key, slot, "progress " + statusText(progress));
             return;
         }
-        slot.connected = true;
+        if (!std::exchange(slot.connected, true))
+        {
+            slot.grainsAtConnect = slot.grains;
+        }
         auto const now = std::chrono::steady_clock::now();
         if (std::exchange(slot.inFlight, false))
         {
@@ -1279,7 +1315,14 @@ private:
             return;
         }
         slot.grains += 1;
-        slot.bytes += info.grainSize != 0 ? info.grainSize : end;
+        // Payload bytes sent: none for an invalid grain (only its header goes). 1.7.6 counted the whole grain.
+        if (end != 0)
+        {
+            slot.bytes += info.grainSize != 0 ? info.grainSize : end;
+        }
+        slot.lastTransfer = "index=" + std::to_string(slot.nextIndex) + " slot=" +
+                            std::to_string(slot.nextIndex % std::max<std::uint32_t>(slot.info.discrete.grainCount, 1)) +
+                            " slices=" + std::to_string(end) + " payload_bytes=" + std::to_string(end != 0 ? info.grainSize : 0);
         slot.nextIndex += 1;
         slot.transferStart = std::chrono::steady_clock::now();
         slot.awaitingCompletion = true;
@@ -1353,6 +1396,7 @@ private:
             slot.grains += 1;
             slot.bytes += count * sampleBytes;
             slot.sampleHead += count;
+            slot.lastTransfer = "head=" + std::to_string(slot.sampleHead) + " samples=" + std::to_string(count);
             slot.inFlight = true;
             slot.sampleSentAt = std::chrono::steady_clock::now();
             auto const& rate = slot.info.common.grainRate;
@@ -1514,7 +1558,11 @@ private:
                     return;
                 }
                 slot.grains += 1;
-                slot.bytes += snapshot.grainSize;
+                // An invalid grain arrives as its header only, with 0 valid slices: no payload bytes.
+                if (snapshot.validSlices != 0)
+                {
+                    slot.bytes += snapshot.grainSize;
+                }
                 slot.head = index;
                 ++committed;
             }
@@ -1598,6 +1646,11 @@ private:
             row.gaps = slot.gaps;
             row.last_error = slot.lastError;
             row.fallback = slot.fallback;
+            row.failing = slot.losses.failing(std::chrono::steady_clock::now());
+            if (row.failing)
+            {
+                row.last_transfer = slot.lostTransfer;
+            }
             if (!slot.targets.empty())
             {
                 row.peer = slot.targets.begin()->first;
@@ -1861,6 +1914,13 @@ bool FabricDomain::ensureWriter(std::string const& flowDefJson, std::string* err
 void FabricDomain::releaseWriter(std::string const& flowId)
 {
     impl_->call("release_writer", [&](Session& session) { session.releaseWriter(flowId); });
+}
+
+bool FabricDomain::hasWriter(std::string const& flowId)
+{
+    bool held = false;
+    impl_->call("has_writer", [&](Session& session) { held = session.hasWriter(flowId); });
+    return held;
 }
 
 bool FabricDomain::commitPattern(std::string const& flowId, std::uint64_t* index, std::string* error)

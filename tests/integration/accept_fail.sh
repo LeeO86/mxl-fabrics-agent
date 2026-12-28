@@ -146,8 +146,8 @@ sleep 1
 #    target accepts fails.
 start_a 1 LD_PRELOAD="$FAULT" MFA_FAULT_CONNECT_PORTS=23910-23999
 start_b 1 LD_PRELOAD="$FAULT" MFA_FAULT_PORTS=23910-23999
-wait_http "http://127.0.0.1:$WEB_A/livez" 150 || fail "agent A did not start"
-wait_http "http://127.0.0.1:$WEB_B/livez" 150 || fail "agent B did not start"
+wait_http "http://127.0.0.1:$WEB_A/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent A did not start"; }
+wait_http "http://127.0.0.1:$WEB_B/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent B did not start"; }
 say "agents up, A with the connect fault, B with the accept fault"
 curl -sf --max-time 2 -X PUT http://127.0.0.1:18971/control \
   -d "{\"master_enable\":true,\"mxl_domain_id\":\"$DOMAIN_ID\",\"mxl_flow_id\":\"$FLOW_ID\"}" >/dev/null
