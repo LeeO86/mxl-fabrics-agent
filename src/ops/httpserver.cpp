@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <cerrno>
-#include <chrono>
 #include <cstring>
 #include <sstream>
 #include <thread>
@@ -57,7 +56,6 @@ struct HttpServer::Impl
     int listen = -1;
     int wake[2] = {-1, -1};
     std::atomic<bool> run{false};
-    std::atomic<int> open{0};
     std::thread thread;
 
     void acceptLoop()
@@ -100,25 +98,9 @@ struct HttpServer::Impl
             int fd = ::accept(listen, nullptr, nullptr);
             if (fd < 0)
             {
-                // Out of file descriptors or the like: do not spin.
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 continue;
             }
-            // One thread and one descriptor per connection: connections that send nothing must not use
-            // them up, so there is an upper limit and a time-out for the request.
-            if (open.load() >= 256)
-            {
-                ::close(fd);
-                continue;
-            }
-            timeval timeout{};
-            timeout.tv_sec = 10;
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-            ++open;
-            std::thread([this, fd] {
-                serve(fd);
-                --open;
-            }).detach();
+            std::thread(&Impl::serve, this, fd).detach();
         }
     }
 

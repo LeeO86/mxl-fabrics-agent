@@ -194,7 +194,7 @@ On SIGTERM the agent closes its fabric connections, releases MXL readers, remove
 
 ## HTTP API
 
-All of these are on `WEB_PORT`. A request must arrive within 10 s, at most 256 connections are served at once, and JSON nested deeper than 64 levels is refused.
+All of these are on `WEB_PORT`. JSON nested deeper than 64 levels is refused.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
