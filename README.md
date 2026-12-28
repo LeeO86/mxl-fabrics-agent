@@ -194,7 +194,7 @@ On SIGTERM the agent closes its fabric connections, releases MXL readers, remove
 
 ## HTTP API
 
-All of these are on `WEB_PORT`.
+All of these are on `WEB_PORT`. A request must arrive within 10 s, at most 256 connections are served at once, and JSON nested deeper than 64 levels is refused.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -331,7 +331,7 @@ A replication that failed three times within 60 s (a lost connection, a transfer
 
 The source refuses a flow whose grain headers say more payload bytes than the grain files hold (`initiator_failed`, `origin grain headers do not fit their files`; the destination shows it as its error). Up to 1.7.6 it set such a flow up: over `tcp` the destination's agent crashed, over `verbs` the memory registration failed with `Bad address`.
 
-MXL Fabrics copies the origin's grain header into the mirror with every grain, and a new target takes each grain's size from that header. So before every target set-up the agent sets the payload size in the mirror's grain headers to what the grain files hold (`mirror_grain_headers_repaired`, warn; `grains`: headers changed): an origin whose headers say less would otherwise leave a target too short for a whole grain. The source refuses a flow whose grains are larger than the target's (`origin grains have N payload bytes, the target's grains hold M`). A destination also counts as a failure what the source reports: a connection the source keeps losing shows `failing` on both sides.
+MXL Fabrics copies the origin's grain header into the mirror with every grain, and a new target takes each grain's size from that header. So before every target set-up the agent sets the payload size in the mirror's grain headers to what the grain files hold (`mirror_grain_headers_repaired`, warn; `grains`: headers changed): an origin whose headers say less would otherwise leave a target too short for a whole grain. A data flow whose writer commits less than the grain files hold is such an origin by design: its mirror is repaired at every set-up (a local reader may see the full size in a grain for a moment) and `layout_mismatch` names it all the time; that is harmless. The source refuses a flow whose grains are larger than the target's (`origin grains have N payload bytes, the target's grains hold M`). A destination also counts as a failure what the source reports: a connection the source keeps losing shows `failing` on both sides.
 
 A mirror flow or mirror domain (or only the flow's files) that somebody else removed while the agent writes into it (a clean-up script) is created again on the next pass: `mirror_flow_vanished` (warn; `domain_id`, `flow_id`, `path`), and `last_rebuild_reason` `vanished` in `/api/v1/mirrors`. Readers that had the old flow open get `MXL_ERR_FLOW_INVALID`, as after any rebuild. Up to 1.7.6 the agent went on writing into the deleted files, and nobody could open the flow until the agent restarted.
 
