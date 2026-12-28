@@ -9,8 +9,54 @@
 
 namespace mfa::json
 {
+// picojson parses by recursion and has no limit: very deep nesting would overflow the stack.
+inline bool tooDeep(std::string_view text, int limit = 64)
+{
+    int depth = 0;
+    bool inString = false;
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        auto const c = text[i];
+        if (inString)
+        {
+            if (c == '\\')
+            {
+                ++i;
+            }
+            else if (c == '"')
+            {
+                inString = false;
+            }
+        }
+        else if (c == '"')
+        {
+            inString = true;
+        }
+        else if (c == '[' || c == '{')
+        {
+            if (++depth > limit)
+            {
+                return true;
+            }
+        }
+        else if (c == ']' || c == '}')
+        {
+            --depth;
+        }
+    }
+    return false;
+}
+
 inline picojson::value parse(std::string_view text, std::string* error = nullptr)
 {
+    if (tooDeep(text))
+    {
+        if (error != nullptr)
+        {
+            *error = "JSON is nested deeper than 64 levels";
+        }
+        return picojson::value();
+    }
     picojson::value root;
     std::string copy(text);
     auto const err = picojson::parse(root, copy);
