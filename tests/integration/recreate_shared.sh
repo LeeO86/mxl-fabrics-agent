@@ -107,7 +107,7 @@ wait_http() {
   return 1
 }
 for port in 18191 18192 18193; do
-  wait_http "http://127.0.0.1:$port/livez" 150 || fail "agent on $port did not start"
+  wait_http "http://127.0.0.1:$port/livez" 150 || { tail -n 5 "$BASE"/*.log >&2; fail "agent on $port did not start"; }
 done
 say "agents up"
 
