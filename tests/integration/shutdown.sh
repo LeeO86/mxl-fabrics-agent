@@ -65,7 +65,7 @@ env \
   NMOS_HOST_ADDRESS="$HOST_ADDR" \
   NMOS_SEED=shutdown-agent \
   NMOS_LABEL=shutdown-agent \
-  NMOS_TAGS='{"urn:x-srf:function":["fabrics"]}' \
+  NMOS_TAGS='{"urn:x-example:function":["fabrics"]}' \
   NMOS_REGISTRY_ADDRESS=127.0.0.1 \
   NMOS_REGISTRY_PORT=18980 \
   NMOS_QUERY_ADDRESS=127.0.0.1 \

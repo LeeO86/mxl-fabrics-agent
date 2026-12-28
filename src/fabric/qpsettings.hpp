@@ -58,7 +58,7 @@ inline int effectiveAckTimeout(Settings const& s)
 
 // A transfer that takes longer than this most likely waited for a retransmission (sample_transfer_stalls_total,
 // grain_transfer_stalls_total). Fixed, not derived from FABRIC_ACK_TIMEOUT: E810's irdma ignores the QP timeout and
-// retransmits after its device-wide roce_rtomin (small: 5, about 54 ms; 50, about 540 ms, when PFC is detected), and
+// retransmits after its device-wide roce_rtomin (the test cluster: 5, about 54 ms; 50, about 540 ms, when PFC is detected), and
 // mlx5 after at least the QP timeout (14: 67 ms). A retransmission adds that wait to the transfer's own time.
 // Audio: a normal transfer takes about 2 to 4 ms (lab, tcp).
 inline constexpr double kSampleTransferStallSeconds = 0.025;

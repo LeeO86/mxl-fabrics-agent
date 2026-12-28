@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mirror flows whose origin flow is gone, in a mirror domain that stays in use (host-01, 2026-10-15):
+# Mirror flows whose origin flow is gone, in a mirror domain that stays in use (one host, 2026-10-15):
 # two agents, tcp over loopback, three audio flows in one domain on A. Two origins end; B keeps the
 # domain for the third. B logs what it would remove (dry run), then removes the flow nobody reads,
 # keeps the one a reader maps until the reader is gone, and never touches the live flow.

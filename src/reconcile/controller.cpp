@@ -1466,6 +1466,7 @@ void Controller::renderMetrics()
     metrics_.setGauge("peers_up", up);
     metrics_.setGauge("origin_conflicts", static_cast<double>(originConflicts_.size()));
     metrics_.setGauge("nmos_registry_up", nmos.registry_up ? 1 : 0);
+    metrics_.setGauge("nmos_registered", registeredNow() ? 1 : 0);
     metrics_.setGauge("tai_offset_seconds", tai_);
     setDemandGauges(metrics_, demand_.entries);
     auto const rows = engine_.status();
@@ -1584,9 +1585,40 @@ HttpResponse Controller::handle(HttpRequest const& request)
     {
         bool const registryRequired = cfg.nmos_enable && cfg.registryConfigured();
         bool const registered = nmosRegistered_.load() || observer_.snapshot().registered;
-        bool const nmosOk = !cfg.nmos_enable || (nmosReady_.load() && (!registryRequired || registered));
-        bool const ok = ready_.load() && scanner_.running() && nmosOk;
-        return json(ok ? 200 : 503, ok ? "{\"status\":\"ready\"}" : "{\"status\":\"not ready\"}");
+        if (registered)
+        {
+            nmosRegisteredOnce_ = true;
+        }
+        // Ready once the node was registered; a registry lost later does not take the readiness away
+        // (1.7.6 took the current registration), it shows as "nmos_registered": false.
+        std::string reason;
+        if (!ready_.load())
+        {
+            reason = "starting";
+        }
+        else if (!scanner_.running())
+        {
+            reason = "the flow scanner is not running";
+        }
+        else if (cfg.nmos_enable && !nmosReady_.load())
+        {
+            reason = "the NMOS node is not started";
+        }
+        else if (registryRequired && !nmosRegisteredOnce_.load())
+        {
+            reason = "the node is not registered with the registry yet";
+        }
+        picojson::object root;
+        root["status"] = picojson::value(reason.empty() ? "ready" : "not ready");
+        if (!reason.empty())
+        {
+            root["reason"] = picojson::value(reason);
+        }
+        if (registryRequired)
+        {
+            root["nmos_registered"] = picojson::value(registeredNow());
+        }
+        return json(reason.empty() ? 200 : 503, picojson::value(root).serialize());
     }
     if (request.method == "GET" && request.path == "/metrics")
     {

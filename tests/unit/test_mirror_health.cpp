@@ -26,7 +26,7 @@ MirrorObservation live(double ageMs, std::uint64_t inode = 7)
     MirrorObservation obs;
     obs.domain_id = "d";
     obs.flow_id = "f";
-    obs.peer = "host-01";
+    obs.peer = "node-a";
     obs.inode = inode;
     obs.rate_num = 50;
     obs.rate_den = 1;

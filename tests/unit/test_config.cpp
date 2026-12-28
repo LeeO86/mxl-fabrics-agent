@@ -101,14 +101,14 @@ TEST_CASE("platform setting aliases and defaults")
     auto seeded = baseValues();
     seeded["NMOS_SEED"] = "sport-fabrics";
     seeded["NMOS_LABEL"] = "fabrics-a";
-    seeded["NMOS_TAGS"] = R"({"urn:x-srf:production":["sport-sa"],"urn:x-srf:function":["fabrics"]})";
+    seeded["NMOS_TAGS"] = R"({"urn:x-example:production":["show-a"],"urn:x-example:function":["fabrics"]})";
     cfg = parseConfig(seeded);
     CHECK(cfg.nmos_label == "fabrics-a");
-    CHECK(cfg.nmos_tags["urn:x-srf:production"].at(0) == "sport-sa");
+    CHECK(cfg.nmos_tags["urn:x-example:production"].at(0) == "show-a");
     CHECK(nmosNodeId(cfg.nmos_seed, cfg.host_id) == nodeIdForHost("sport-fabrics").str());
     CHECK(nmosNodeId("", cfg.host_id) == nodeIdForHost(cfg.host_id).str());
     auto exported = configToJson(cfg);
-    CHECK(exported.find("urn:x-srf:function") != std::string::npos);
+    CHECK(exported.find("urn:x-example:function") != std::string::npos);
     CHECK(exported.find("MXL_DOMAIN_SCAN_PATH") != std::string::npos);
     CHECK(exported.find("MXL_ROOT") != std::string::npos);
 

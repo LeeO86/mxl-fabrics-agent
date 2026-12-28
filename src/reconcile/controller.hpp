@@ -101,6 +101,13 @@ private:
     std::atomic<bool> ready_{false};
     std::atomic<bool> nmosReady_{false};
     std::atomic<bool> nmosRegistered_{false};
+    // Registered and the registry answers now: the body of /readyz and the nmos_registered gauge.
+    bool registeredNow() const
+    {
+        auto const nmos = observer_.snapshot();
+        return nmos.registry_up && (nmosRegistered_.load() || nmos.registered);
+    }
+    std::atomic<bool> nmosRegisteredOnce_{false}; // registered at least once since the start: what /readyz asks for
     std::atomic<int> fatal_{0};
     std::string nmosError_;
     DemandSnapshot demand_;
