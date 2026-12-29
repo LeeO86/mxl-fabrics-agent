@@ -2,6 +2,7 @@
 
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "ops/lanemetrics.hpp"
 #include "ops/metrics.hpp"
 #include "ops/rowgauges.hpp"
+#include "util/heartbeat.hpp"
 
 using namespace mfa;
 
@@ -267,6 +269,7 @@ TEST_CASE("transfer stalls are counted per flow and summed without the flow labe
     sample.observe(0.003);
     sample.observe(0.54);
     lane.sampleTransferStalls = 1;
+    lane.missingSamples = 480;
     LaneStats video;
     video.flowId = "v1";
     video.provider = "verbs";
@@ -280,11 +283,13 @@ TEST_CASE("transfer stalls are counted per flow and summed without the flow labe
     lanes.render(m, {lane, video}, true);
     auto text = m.render();
     CHECK(has(text, "mxl_fabrics_agent_sample_transfer_stalls_total{flow_id=\"a1\",provider=\"verbs\"} 1"));
+    CHECK(has(text, "mxl_fabrics_agent_input_missing_samples_total{input=\"a1\"} 480"));
     CHECK(has(text, "mxl_fabrics_agent_grain_transfer_stalls_total{provider=\"verbs\"} 1"));
     lanes.retire({lane, video}, false);
     lanes.render(m, {}, false);
     text = m.render();
     CHECK(has(text, "mxl_fabrics_agent_sample_transfer_stalls_total{provider=\"verbs\"} 1"));
+    CHECK(has(text, "mxl_fabrics_agent_input_missing_samples_total 480"));
     CHECK(has(text, "mxl_fabrics_agent_grain_transfer_stalls_total{provider=\"verbs\"} 1"));
 }
 
@@ -398,4 +403,19 @@ TEST_CASE("large counters and gauges are written in full")
     CHECK(text.find("mxl_fabrics_agent_replication_grains_total 1234567\n") != std::string::npos);
     CHECK(text.find("mxl_fabrics_agent_tmpfs_free_bytes 67108864000\n") != std::string::npos);
     CHECK(text.find("mxl_fabrics_agent_replication_lag_ms 0.25\n") != std::string::npos);
+}
+
+TEST_CASE("a thread that has not moved is named with what it does, until it moves or ends")
+{
+    auto& all = Heartbeats::all();
+    auto const beat = all.add("flow f1");
+    beat->beat("setup_target");
+    CHECK(all.stalled(std::chrono::milliseconds(1000)).empty());
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(all.stalled(std::chrono::milliseconds(10)) == "flow f1 (setup_target)");
+    beat->beat("pass");
+    CHECK(all.stalled(std::chrono::milliseconds(10)).empty());
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    all.remove(beat);
+    CHECK(all.stalled(std::chrono::milliseconds(10)).empty());
 }

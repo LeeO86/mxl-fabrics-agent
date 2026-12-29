@@ -97,6 +97,7 @@ private:
     std::mutex mu_;
     std::condition_variable cv_;
     bool stop_ = false;
+    std::atomic<bool> stopping_{false}; // /livez no longer looks at the lanes
     std::thread thread_;
     std::atomic<bool> ready_{false};
     std::atomic<bool> nmosReady_{false};
@@ -132,10 +133,13 @@ private:
     // Per "domain/flow", when the mirror was last rebuilt for a changed origin definition (at most one per 5 s;
     // entries older than that are dropped every pass).
     std::map<std::string, std::chrono::steady_clock::time_point> configRebuiltAt_;
+    // domain_def.json of a mirror directory that says another domain id -> its content when that was logged.
+    std::map<std::string, std::string> domainIdMismatch_;
     bool adminRebuild_ = false; // MIRROR_ADMIN_REBUILD at start
     std::chrono::steady_clock::time_point nextFlowReaderScan_{};
     LaneMetrics laneMetrics_; // reconcile thread only
     std::mutex workLogMu_;
+    std::string laneStallLogged_; // the last logged lane_stalled threads (workLogMu_)
     std::chrono::steady_clock::time_point slowWorkLogged_{}; // under workLogMu_
     std::map<std::string, FabricLink> links_;  // per peer, from the last tick (mu_)
     std::map<std::string, std::string> linkErrors_; // per peer, the last logged link error ("" = up)

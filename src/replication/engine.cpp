@@ -4,6 +4,7 @@
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/uuid.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -32,7 +33,7 @@ std::string laneKey(std::string const& path, std::string const& flowId)
 
 std::string flowIdOfDef(std::string const& flowDef)
 {
-    return json::asString(json::objectOrEmpty(json::parse(flowDef)), "id").value_or("");
+    return canonicalId(json::asString(json::objectOrEmpty(json::parse(flowDef)), "id").value_or(""));
 }
 } // namespace
 

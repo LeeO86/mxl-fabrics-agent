@@ -16,6 +16,8 @@ struct Uuid
 };
 
 std::optional<Uuid> parseUuid(std::string_view text);
+// A domain or flow id as this agent compares it: a UUID in lower case, anything else as it is.
+std::string canonicalId(std::string const& text);
 Uuid uuidV4();
 Uuid uuidV5(Uuid const& namespaceId, std::string_view name);
 

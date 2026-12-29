@@ -127,6 +127,7 @@ struct LaneStats
     std::map<std::string, LaneHistogram> stalls; // by the task that held the thread ("pass": none)
     std::uint64_t deliveries = 0;        // destination: passes that committed samples or grains
     std::uint64_t lateDeliveries = 0;    // of those, the late ones (lateGap, lateGrainGap)
+    std::uint64_t missingSamples = 0;       // continuous source: samples skipped because they were read too late
     std::uint64_t sampleTransferStalls = 0; // source: sample transfers longer than qp::kSampleTransferStallSeconds
     std::uint64_t grainTransferStalls = 0;  // source: grain transfers longer than qp::kGrainTransferStallSeconds
 };

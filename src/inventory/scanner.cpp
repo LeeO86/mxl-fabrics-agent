@@ -2,6 +2,7 @@
 
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/uuid.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -119,7 +120,7 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
         {
             continue;
         }
-        auto const id = json::asString(rootJson.get<picojson::object>(), "id").value_or("");
+        auto const id = canonicalId(json::asString(rootJson.get<picojson::object>(), "id").value_or(""));
         if (id.empty())
         {
             continue;

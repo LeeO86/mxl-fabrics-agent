@@ -10,6 +10,9 @@
 // MFA_FAULT_CONNECT_PORTS ("lo-hi"): the first connect() to a remote port in that range fails at once with
 // ECONNREFUSED, so MXL's RC initiator fails in fi_connect while it activates an endpoint. One shot.
 //
+// MFA_FAULT_HANG_FILE: while that file exists, an accept() of a connection on a local port in MFA_FAULT_HANG_PORTS
+// does not return (the thread that called it hangs).
+//
 // libfabric calls these through the C library, so a preloaded library sees them. A binary with file
 // capabilities ignores LD_PRELOAD (secure execution): use the build tree's agent, not the image's.
 
@@ -75,13 +78,25 @@ long portOf(sockaddr const* addr)
 
 void accepted(int fd)
 {
-    if (fd < 0 || !armed.load())
+    if (fd < 0)
     {
         return;
     }
     sockaddr_storage local{};
     socklen_t len = sizeof(local);
     if (::getsockname(fd, reinterpret_cast<sockaddr*>(&local), &len) != 0)
+    {
+        return;
+    }
+    char const* hang = std::getenv("MFA_FAULT_HANG_FILE");
+    if (hang != nullptr && inRange("MFA_FAULT_HANG_PORTS", portOf(reinterpret_cast<sockaddr const*>(&local))))
+    {
+        while (::access(hang, F_OK) == 0)
+        {
+            ::usleep(100000);
+        }
+    }
+    if (!armed.load())
     {
         return;
     }

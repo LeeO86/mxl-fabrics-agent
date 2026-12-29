@@ -2,7 +2,10 @@
 
 #include "util/jsonutil.hpp"
 #include "util/net.hpp"
+#include "util/uuid.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <set>
 #include <sstream>
@@ -75,15 +78,17 @@ int parseInt(std::string const& key, std::string const& text, int min, int max)
 
 bool parseBool(std::string const& key, std::string const& text)
 {
-    if (text == "1" || text == "true" || text == "TRUE" || text == "yes")
+    std::string lower = text;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "1" || lower == "true" || lower == "yes" || lower == "on")
     {
         return true;
     }
-    if (text == "0" || text == "false" || text == "FALSE" || text == "no" || text.empty())
+    if (lower == "0" || lower == "false" || lower == "no" || lower == "off")
     {
         return false;
     }
-    throw ConfigError(key + " must be true or false");
+    throw ConfigError(key + " must be true or false (or 1/0, yes/no, on/off)");
 }
 
 std::vector<int> parseIntList(std::string const& key, std::string const& text)
@@ -202,6 +207,24 @@ void alignAlias(std::map<std::string, std::string>& layer, char const* canonical
     }
 }
 
+// An empty value means that the setting is not set.
+std::map<std::string, std::string> withoutEmpty(std::map<std::string, std::string> layer)
+{
+    std::erase_if(layer, [](auto const& item) { return item.second.empty(); });
+    return layer;
+}
+
+// Ids are compared as UUIDs: capital letters make no difference.
+std::vector<std::string> splitIds(std::string const& text)
+{
+    auto out = splitComma(text);
+    for (auto& id : out)
+    {
+        id = canonicalId(id);
+    }
+    return out;
+}
+
 std::map<std::string, std::vector<std::string>> parseTags(std::string const& text)
 {
     std::map<std::string, std::vector<std::string>> tags;
@@ -277,33 +300,26 @@ bool isRuntimeKey(std::string const& key)
     return keys.count(key) != 0;
 }
 
-Config parseConfig(std::map<std::string, std::string> const& values)
+Config parseConfig(std::map<std::string, std::string> const& input)
 {
+    auto const values = withoutEmpty(input);
     auto aligned = values;
     alignAlias(aligned, "MXL_DOMAIN_SCAN_PATH", "MXL_ROOT");
     alignAlias(aligned, "MXL_CLEANUP_ON_EXIT", "CLEANUP_MIRRORS_ON_EXIT");
     Config cfg;
     cfg.host_id = valueOr(aligned, "HOST_ID", "");
     cfg.mxl_root = valueOr(aligned, "MXL_DOMAIN_SCAN_PATH", "/Volumes/mxl");
-    if (cfg.mxl_root.empty())
-    {
-        throw ConfigError("MXL_DOMAIN_SCAN_PATH is empty");
-    }
     cfg.state_dir = valueOr(aligned, "STATE_DIR", "/config");
-    if (cfg.state_dir.empty())
-    {
-        throw ConfigError("STATE_DIR is empty");
-    }
     cfg.scan_interval_ms = parseInt("SCAN_INTERVAL_MS", valueOr(aligned, "SCAN_INTERVAL_MS", "2000"), 100, 600000);
     cfg.mirror_mode = valueOr(aligned, "MIRROR_MODE", "eager");
     if (cfg.mirror_mode != "eager" && cfg.mirror_mode != "on-demand")
     {
         throw ConfigError("MIRROR_MODE must be eager or on-demand");
     }
-    cfg.mirror_include_domains = splitComma(valueOr(values, "MIRROR_INCLUDE_DOMAINS", ""));
-    cfg.mirror_include_flows = splitComma(valueOr(values, "MIRROR_INCLUDE_FLOWS", ""));
-    cfg.mirror_exclude_domains = splitComma(valueOr(values, "MIRROR_EXCLUDE_DOMAINS", ""));
-    cfg.mirror_exclude_flows = splitComma(valueOr(values, "MIRROR_EXCLUDE_FLOWS", ""));
+    cfg.mirror_include_domains = splitIds(valueOr(values, "MIRROR_INCLUDE_DOMAINS", ""));
+    cfg.mirror_include_flows = splitIds(valueOr(values, "MIRROR_INCLUDE_FLOWS", ""));
+    cfg.mirror_exclude_domains = splitIds(valueOr(values, "MIRROR_EXCLUDE_DOMAINS", ""));
+    cfg.mirror_exclude_flows = splitIds(valueOr(values, "MIRROR_EXCLUDE_FLOWS", ""));
     cfg.mirror_grace_s = parseInt("MIRROR_GRACE_S", valueOr(values, "MIRROR_GRACE_S", "10"), 0, 86400);
     cfg.mirror_idle_grace_s = parseInt("MIRROR_IDLE_GRACE_S", valueOr(values, "MIRROR_IDLE_GRACE_S", "300"), 0, 86400);
     cfg.mirror_cleanup_dry_run = parseBool("MIRROR_CLEANUP_DRY_RUN", valueOr(values, "MIRROR_CLEANUP_DRY_RUN", "false"));
@@ -421,10 +437,6 @@ Config parseConfig(std::map<std::string, std::string> const& values)
         throw ConfigError("HOST_ID is empty and hostname is unavailable");
     }
     cfg.nmos_label = valueOr(aligned, "NMOS_LABEL", cfg.host_id.c_str());
-    if (cfg.nmos_label.empty())
-    {
-        throw ConfigError("NMOS_LABEL is empty");
-    }
     if (values.count("MIRROR_INCLUDE") || values.count("MIRROR_EXCLUDE"))
     {
         throw ConfigError("MIRROR_INCLUDE and MIRROR_EXCLUDE are not accepted; use MIRROR_INCLUDE_DOMAINS, MIRROR_INCLUDE_FLOWS, MIRROR_EXCLUDE_DOMAINS and MIRROR_EXCLUDE_FLOWS");
@@ -444,8 +456,8 @@ Config loadLayered(std::map<std::string, std::string> const& fileValues, std::ma
             (*origin)[key] = ValueOrigin::Default;
         }
     }
-    auto file = fileValues;
-    auto env = envValues;
+    auto file = withoutEmpty(fileValues);
+    auto env = withoutEmpty(envValues);
     // Environment-only keys (MIRROR_ADMIN_REBUILD): only the deployment sets them, never the file layer.
     for (auto it = file.begin(); it != file.end();)
     {

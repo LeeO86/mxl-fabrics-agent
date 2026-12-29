@@ -60,6 +60,8 @@ RUN git init /opt/nmos-cpp \
 
 COPY . /src
 COPY --from=webui /web/dist /src/web/dist
+COPY --from=webui /web/node_modules/vue/LICENSE /tmp/vue-LICENSE
+RUN MXL_REF="${MXL_REF}" NMOS_CPP_REF="${NMOS_CPP_REF}" LIBFABRIC_REF="${LIBFABRIC_REF}" /src/docker/third-party.sh /third-party
 RUN cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="/opt/mxl;/tmp/mxl/build/vcpkg_installed/x64-linux" \
         -DMFA_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development \
@@ -82,6 +84,10 @@ COPY --from=build /opt/mxl/lib/ /usr/local/lib/
 COPY --from=build /src/build/mxl-fabrics-agent /usr/local/bin/mxl-fabrics-agent
 COPY --from=build /src/build/mxl-pattern-writer /usr/local/bin/mxl-pattern-writer
 COPY tests/integration/fake_nmos.py /usr/local/share/mxl-fabrics-agent/fake_nmos.py
+# The third-party software and its licence texts (docker/third-party.sh), and the versions of the Ubuntu packages.
+COPY --from=build /third-party/ /usr/share/doc/mxl-fabrics-agent/
+COPY LICENSE /usr/share/doc/mxl-fabrics-agent/LICENSE
+RUN dpkg-query -W -f '${Package} ${Version}\n' > /usr/share/doc/mxl-fabrics-agent/ubuntu-packages.txt
 # Ubuntu 24.04 already has uid 1000 (user ubuntu). useradd --uid 1000 then exits 4.
 # File capabilities, permitted only (no effective bit): the agent raises them itself at start
 # (SYS_NICE for RT_PRIORITY, IPC_LOCK for locked memory, SYS_PTRACE to read /proc/<pid>/maps of

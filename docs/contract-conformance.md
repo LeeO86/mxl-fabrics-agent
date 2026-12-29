@@ -22,7 +22,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 | MF-CFG-1 | met | Every setting by environment: `environmentValues()` and `configKeys()` in `src/config/config.cpp`; one JSON file (`AGENT_CONFIG_FILE`), `src/main.cpp`; README "Configuration" |
 | MF-CFG-2 | met | Environment, file, default: `loadLayered()` in `src/config/config.cpp`; `tests/unit/test_config.cpp` "config defaults and precedence" |
 | MF-CFG-3 | met | Unknown variables ignored: `environmentValues()` keeps known keys only |
-| MF-CFG-4 | met | Invalid value exits 78: `ConfigError` handler in `src/main.cpp`, messages name the key (`parseInt()`, `parseBool()` in `src/config/config.cpp`); the errors have unit tests, the exit code itself has no test |
+| MF-CFG-4 | met | Invalid value exits 78 and names the key: `ConfigError` handler in `src/main.cpp`, `parseInt()` and `parseBool()` in `src/config/config.cpp`; empty is not set (`withoutEmpty()`); `tests/integration/start_errors.sh` |
 | MF-CFG-5 | partly | README "Configuration" has one table with name, default, meaning. Missing: the restart column (only `restart_required` in `GET /api/v1/config`, list in `isRuntimeKey()`) |
 | MF-CFG-6 | met | Standard names used where the setting exists (`configKeys()`); older names `MXL_ROOT`, `CLEANUP_MIRRORS_ON_EXIT` stay as aliases (`alignAlias()`) |
 | MF-CFG-7 | not applicable | No secret settings exist (README "Configuration") |
@@ -53,7 +53,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 | MF-MXL-10 | met | Number, format, history of written flows: README "tmpfs size" (table and formula per mirrored flow) |
 | MF-MXL-11 | gap | Audio commit size hint: `mxlCreateFlowWriter` is called without writer options in `src/fabric/domain.cpp`, the hint is not set |
 | MF-MXL-12 | met | Source stops, disappears, is recreated: inode check and `MXL_ERR_FLOW_INVALID` lead to a reopen (`src/fabric/domain.cpp`); `tests/integration/tcp_mesh.sh` (re-created flow), `rebuild.sh`, `recreate_shared.sh`, `mirror_vanished.sh`. Writer pause, stop, replace, kill and a removed domain have lab results in the pull request, not a repository test |
-| MF-MXL-13 | met | Late or missing grains tolerated and counted: `MXL_ERR_OUT_OF_RANGE_TOO_LATE` handling in `src/fabric/domain.cpp`, `replication_origin_gaps_total`; `tests/integration/tcp_mesh.sh` (flow with gaps), `invalid_grains.sh` |
+| MF-MXL-13 | met | Late or missing grains tolerated and counted: `MXL_ERR_OUT_OF_RANGE_TOO_LATE` handling in `src/fabric/domain.cpp`, `replication_origin_gaps_total`, `input_missing_samples_total` (audio); `tests/integration/tcp_mesh.sh` (flow with gaps), `invalid_grains.sh` |
 | MF-MXL-14 | not applicable | No read delay: the source sends each grain when it is committed. Readers of a mirror choose their own delay (README "What a media function needs", point 5) |
 
 ### 3.3 MXL version
@@ -150,7 +150,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 
 | id | status | evidence |
 | --- | --- | --- |
-| MF-HLT-1 | partly | `/livez` is 200 and depends on nothing external (`Controller::handle()` in `src/reconcile/controller.cpp`). Missing: it does not look at the replication engine, it only shows that the process answers |
+| MF-HLT-1 | met | `/livez` is 503 when a fabric thread has not moved for 10 s and names it; nothing external counts (`Controller::handle()`, `src/util/heartbeat.hpp`); `tests/integration/liveness.sh` |
 | MF-HLT-2 | met | 200 once the node was registered at least once since the start (latch in memory), 503 with `reason` before; a lost registry shows as `nmos_registered` in the body and the gauge `mxl_fabrics_agent_nmos_registered` (`/readyz` in `src/reconcile/controller.cpp`); `tests/integration/readyz.sh` |
 | MF-HLT-3 | met | Readiness does not look at peers, flows or replications (`/readyz` in `src/reconcile/controller.cpp`; SPECIFICATION.md §12.1) |
 | MF-HLT-4 | gap | Each request has its own thread and nothing limits them (`src/ops/httpserver.cpp`). Run by hand on 2026-12-28: with a limit of 1024 file descriptors and 1200 open connections that send nothing, `/livez` does not answer until they close. Answer time under replication load: not tested |
@@ -320,14 +320,14 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 
 | id | status | evidence |
 | --- | --- | --- |
-| MF-REL-1 | partly | The release workflow refuses to push a version tag that exists (`.github/workflows/container.yaml`, "Release tag checks"; not run yet, it only runs on a tag). Missing: the short tags `X.Y` and `X` are pushed again with each release, so they move |
+| MF-REL-1 | met | The release workflow refuses to push a version tag that exists, also when the registry gives no clear answer, and there are no moving short tags (`.github/workflows/container.yaml`, "Release tag checks"; not run yet, it only runs on a tag) |
 | MF-REL-2 | partly | Versions are `X.Y.Z` (`CHANGELOG.md`, tag check in the workflow). Missing: a setting was removed inside major 1 (`TRANSFER_PACING`, added in 1.1.0, removed in 1.2.0; `src/main.cpp` logs it) |
 | MF-REL-3 | met | Labels `source`, `licenses`, `io.dmf.mxl.revision` in `docker/Dockerfile`; `revision` and `version` are added by the metadata step of `.github/workflows/container.yaml`. Not read back from a published image |
-| MF-REL-4 | partly | CI builds the image from the tag, and the build runs the unit and lane tests (`docker/Dockerfile`). Missing: the integration tests (`.github/workflows/ci.yaml`) run on pull requests and the main branch, the release job does not wait for them |
+| MF-REL-4 | met | A tag builds the image only after `.github/workflows/ci.yaml` (unit and integration tests) passed for that commit (job `tests` in `.github/workflows/container.yaml`; not run yet, it only runs on a tag) |
 | MF-REL-5 | partly | Start, ready, SIGTERM, node deleted, own mirror removed: `tests/integration/shutdown.sh`, `readyz.sh`. Missing: a test for the same ids after a restart |
-| MF-REL-6 | partly | README (settings, ports, exit codes, API, metrics), `CHANGELOG.md`, `LICENSE`, example deployment in `deploy/`. Missing: a list of the licences of bundled third-party software (only the vendored headers in `third_party/` carry theirs); the example needs more rights than the contract's default (see MF-SEC-2) |
+| MF-REL-6 | partly | README (settings, ports, exit codes, API, metrics), `CHANGELOG.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md` with the licence texts in the image, example deployment in `deploy/`. Missing: the example needs more rights than the contract's default (see MF-SEC-2) |
 | MF-REL-7 | partly | No secrets found. Missing: `deploy/mxl-fabrics-agent.yaml` uses private addresses, not documentation addresses; README and `CHANGELOG.md` contain measurements from a real installation |
-| MF-REL-8 | partly | The release job builds the notes from the `CHANGELOG.md` section and adds the image digest (`.github/workflows/container.yaml`; not run yet). Missing: commit and MXL commit in the notes, and fixed parts for platform changes, update and rollback, and what was tested on hardware |
+| MF-REL-8 | partly | The release job builds the notes from the `CHANGELOG.md` section and adds the image digest (`.github/workflows/container.yaml`; not run yet). Commit and MXL commit are in the notes. Missing: fixed parts for platform changes, update and rollback, and what was tested on hardware |
 | MF-REL-9 | gap | Announcing platform work before a release is a process; nothing in the repository shows it |
 
 ## 18. What the platform provides
@@ -360,7 +360,6 @@ Every `gap` and `partly` row, one line each.
 - MF-TIM-3 (partly): TAI offset only checked for 0, no "untrusted" in `/readyz`, no trusted metric.
 - MF-NET-4 (partly): no test on an isolated container network.
 - MF-NET-7 (partly): UI paths start at the root, no sub-path; not tested behind an HTTPS proxy.
-- MF-HLT-1 (partly): `/livez` does not look at the replication engine.
 - MF-HLT-4 (gap): idle connections can use up the file descriptors, then health does not answer; answer time under load not tested.
 - MF-HLT-5 (partly): the fabric provider probe runs before the HTTP listener.
 - MF-SHD-1 (partly): with `MXL_CLEANUP_ON_EXIT=false` mirror writers are not released, on purpose.
@@ -380,11 +379,9 @@ Every `gap` and `partly` row, one line each.
 - MF-RT-4 (partly): missing permission is logged, not reported as a metric.
 - MF-RT-5 (gap): real-time safety of the lane threads not shown.
 - MF-GPU-1 (gap): the documentation does not state "no GPU".
-- MF-REL-1 (partly): short tags `X.Y` and `X` move; the tag check has not run yet.
 - MF-REL-2 (partly): a setting was removed inside major 1.
-- MF-REL-4 (partly): the release does not wait for the integration tests.
 - MF-REL-5 (partly): no test for the same ids after a restart.
-- MF-REL-6 (partly): no list of third-party licences.
+- MF-REL-6 (partly): the deploy example needs more rights than the default.
 - MF-REL-7 (partly): private addresses in the deploy example; measurements from a real installation in the documents.
-- MF-REL-8 (partly): release notes lack commit, MXL commit and the fixed parts.
+- MF-REL-8 (partly): release notes lack the fixed parts.
 - MF-REL-9 (gap): no evidence of announcing platform work before a release.

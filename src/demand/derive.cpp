@@ -1,6 +1,7 @@
 #include "demand/derive.hpp"
 
 #include "util/jsonutil.hpp"
+#include "util/uuid.hpp"
 
 #include <map>
 
@@ -105,12 +106,12 @@ std::optional<ActiveParams> parseActive(std::string const& body)
     auto const& params = first.get<picojson::object>();
     if (auto domain = json::asString(params, "mxl_domain_id"))
     {
-        active.domain_id = *domain;
+        active.domain_id = canonicalId(*domain);
         active.domain_set = !domain->empty() && *domain != "auto";
     }
     if (auto flow = json::asString(params, "mxl_flow_id"))
     {
-        active.flow_id = *flow;
+        active.flow_id = canonicalId(*flow);
         active.flow_set = !flow->empty() && *flow != "auto";
     }
     return active;

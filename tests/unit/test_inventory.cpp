@@ -1,7 +1,10 @@
 #include <doctest/doctest.h>
 
+#include "demand/derive.hpp"
 #include "inventory/model.hpp"
 #include "inventory/scanner.hpp"
+#include "peer/manager.hpp"
+#include "util/uuid.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -59,4 +62,22 @@ TEST_CASE("scanner classifies directories")
     CHECK(mirror == 1);
     CHECK(inventory.canonicalJson().find("dom-remote") == std::string::npos);
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("domain and flow ids are compared as UUIDs, capital letters make no difference")
+{
+    std::string const id = "abababab-abab-4bab-8bab-abababababab";
+    std::string const capital = "ABABABAB-ABAB-4BAB-8BAB-ABABABABABAB";
+    CHECK(canonicalId(capital) == id);
+    CHECK(canonicalId("not a uuid") == "not a uuid");
+    CHECK(flowFromDef("{\"id\":\"" + capital + "\"}", "", true).flow_id == id);
+    auto const inventory = parseInventoryJson(
+        "{\"host_id\":\"a\",\"revision\":1,\"domains\":[{\"domain_id\":\"" + capital + "\",\"flows\":[{\"flow_id\":\"" + capital + "\"}]}]}");
+    REQUIRE(inventory.domains.size() == 1);
+    CHECK(inventory.domains[0].domain_id == id);
+    CHECK(inventory.domains[0].flows.at(0).flow_id == id);
+    auto const active = parseActive("{\"master_enable\":true,\"transport_params\":[{\"mxl_domain_id\":\"" + capital + "\",\"mxl_flow_id\":\"" + capital + "\"}]}");
+    REQUIRE(active.has_value());
+    CHECK(active->domain_id == id);
+    CHECK(active->flow_id == id);
 }

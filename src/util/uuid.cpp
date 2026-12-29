@@ -159,6 +159,12 @@ std::optional<Uuid> parseUuid(std::string_view text)
     return id;
 }
 
+std::string canonicalId(std::string const& text)
+{
+    auto const id = parseUuid(text);
+    return id ? id->str() : text;
+}
+
 Uuid uuidV4()
 {
     std::random_device rd;

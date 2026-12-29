@@ -9,7 +9,14 @@ namespace
 char const* const kHistogramNames[] = {"replication_sample_age_seconds", "replication_delivery_gap_seconds", "sample_transfer_seconds",
     "grain_transfer_seconds", "fabric_thread_stall_seconds"};
 char const* const kMaxNames[] = {"replication_sample_age_max_seconds", "sample_transfer_max_seconds"};
-char const* const kCounterNames[] = {"replication_late_deliveries_total", "sample_transfer_stalls_total", "grain_transfer_stalls_total"};
+char const* const kCounterNames[] = {"replication_late_deliveries_total", "sample_transfer_stalls_total", "grain_transfer_stalls_total",
+    "input_missing_samples_total"};
+
+// A series of one flow: it goes with the flow's lane, no total is kept.
+bool perFlowSeries(std::map<std::string, std::string> const& labels)
+{
+    return labels.count("flow_id") != 0 || labels.count("input") != 0;
+}
 } // namespace
 
 void LaneMetrics::collect(LaneStats const& lane, bool perFlow, Histograms& histograms, Counters& counters,
@@ -56,6 +63,8 @@ void LaneMetrics::collect(LaneStats const& lane, bool perFlow, Histograms& histo
     if (lane.histograms[sample].count != 0)
     {
         counters["sample_transfer_stalls_total"][transferLabels] += static_cast<double>(lane.sampleTransferStalls);
+        // The name and label every function uses for the audio it reads; an input here is the origin flow.
+        counters["input_missing_samples_total"][perFlow ? Labels{{"input", lane.flowId}} : Labels{}] += static_cast<double>(lane.missingSamples);
     }
     auto const grain = static_cast<std::size_t>(LaneMetric::GrainTransfer);
     add("grain_transfer_seconds", {{"provider", lane.provider}}, lane.histograms[grain]);
@@ -82,7 +91,7 @@ void LaneMetrics::retire(std::vector<LaneStats> const& gone, bool perFlow)
     {
         for (auto const& [labels, histogram] : series)
         {
-            if (labels.count("flow_id") == 0)
+            if (!perFlowSeries(labels))
             {
                 retiredHistograms_[metric][labels].merge(histogram);
             }
@@ -92,7 +101,7 @@ void LaneMetrics::retire(std::vector<LaneStats> const& gone, bool perFlow)
     {
         for (auto const& [labels, value] : series)
         {
-            if (labels.count("flow_id") == 0)
+            if (!perFlowSeries(labels))
             {
                 retiredCounters_[metric][labels] += value;
             }
