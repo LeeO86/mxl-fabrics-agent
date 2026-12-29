@@ -39,7 +39,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# One fake receiver on a local node: both destination agents see the demand for it.
+# A fake receiver on a node of its own for each destination agent.
 python3 "$NMOS_PY" 18981 18980 >"$BASE/nmos.log" 2>&1 &
 PIDS+=($!)
 sleep 0.3
@@ -75,7 +75,6 @@ common=(
   NMOS_REGISTRY_PORT=18980
   NMOS_QUERY_ADDRESS=127.0.0.1
   NMOS_QUERY_PORT=18981
-  LOCAL_NODE_CIDRS=127.0.0.0/8
   MIRROR_MODE=eager
   RELEASE_GRACE_MS=800
   MIRROR_GRACE_S=3
@@ -89,10 +88,10 @@ common=(
 env "${common[@]}" HOST_ID=node-a MXL_ROOT="$A" WEB_PORT=18191 NMOS_PORT=18252 FABRIC_PORT_BASE=23800 PEERS="$PEERS_A" \
   "$BIN" >"$LOGA" 2>&1 &
 PIDS+=($!)
-env "${common[@]}" HOST_ID=node-b MXL_ROOT="$B" WEB_PORT=18192 NMOS_PORT=18262 FABRIC_PORT_BASE=23900 PEERS="$PEERS_B" \
+env "${common[@]}" HOST_ID=node-b LOCAL_NODE_IDS=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb MXL_ROOT="$B" WEB_PORT=18192 NMOS_PORT=18262 FABRIC_PORT_BASE=23900 PEERS="$PEERS_B" \
   "$BIN" >"$BASE/b.log" 2>&1 &
 PIDS+=($!)
-env "${common[@]}" HOST_ID=node-c MXL_ROOT="$C" WEB_PORT=18193 NMOS_PORT=18272 FABRIC_PORT_BASE=24000 PEERS="$PEERS_C" \
+env "${common[@]}" HOST_ID=node-c LOCAL_NODE_IDS=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 MXL_ROOT="$C" WEB_PORT=18193 NMOS_PORT=18272 FABRIC_PORT_BASE=24000 PEERS="$PEERS_C" \
   "$BIN" >"$BASE/c.log" 2>&1 &
 PIDS+=($!)
 
@@ -116,9 +115,11 @@ say "agents up"
 START=$SECONDS
 PIDS+=($!)
 sleep 1
-curl -sf --max-time 2 -X PUT http://127.0.0.1:18981/control \
-  -H 'content-type: application/json' \
-  -d "{\"master_enable\":true,\"mxl_domain_id\":\"$DOMAIN_ID\",\"mxl_flow_id\":\"$FLOW_ID\"}" >/dev/null
+for control in control control3; do
+  curl -sf --max-time 2 -X PUT "http://127.0.0.1:18981/$control" \
+    -H 'content-type: application/json' \
+    -d "{\"master_enable\":true,\"mxl_domain_id\":\"$DOMAIN_ID\",\"mxl_flow_id\":\"$FLOW_ID\"}" >/dev/null
+done
 
 show() {
   echo "--- A ---"; grep -v '"level":"debug"' "$LOGA" | tail -n 30

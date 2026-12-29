@@ -80,12 +80,13 @@ if(NOT RDMACM_INCLUDE_DIR)
     message(FATAL_ERROR "rdma/rdma_cma.h not found (librdmacm-dev)")
 endif()
 
-# The binary's own rdma_connect, rdma_accept, rdma_get_cm_event, rdma_destroy_id and rdma_destroy_ep (src/fabric/rdmahook.cpp):
+# The binary's own rdma_connect, rdma_accept, rdma_get_cm_event, rdma_destroy_id, rdma_destroy_ep and
+# ibv_get_async_event (src/fabric/rdmahook.cpp):
 # exported, so that the dynamic linker binds libfabric's calls to them.
 function(mfa_rdma_hooks target)
     target_sources(${target} PRIVATE src/fabric/rdmahook.cpp)
     target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
-    foreach(symbol rdma_connect rdma_accept rdma_get_cm_event rdma_destroy_id rdma_destroy_ep)
+    foreach(symbol rdma_connect rdma_accept rdma_get_cm_event rdma_destroy_id rdma_destroy_ep ibv_get_async_event)
         target_link_options(${target} PRIVATE "LINKER:--export-dynamic-symbol=${symbol}")
     endforeach()
 endfunction()
@@ -130,10 +131,12 @@ endif()
 
 if(MFA_BUILD_TESTS)
     # Lane lifecycle against a real MXL domain.
-    add_executable(lane-tests tests/lanes/test_lanes.cpp src/fabric/domain.cpp src/replication/engine.cpp)
+    add_executable(lane-tests tests/lanes/test_lanes.cpp tests/lanes/test_receives.cpp tests/lanes/fabric_shim.cpp src/fabric/domain.cpp src/replication/engine.cpp)
     target_include_directories(lane-tests PRIVATE src third_party)
     target_link_libraries(lane-tests PRIVATE mfa-core mxl::mxl mxl::mxl-fabrics PkgConfig::libfabric)
     mfa_rdma_hooks(lane-tests)
+    # tests/lanes/fabric_shim.cpp stands between MXL and libfabric.
+    target_link_options(lane-tests PRIVATE "LINKER:--export-dynamic-symbol=fi_getinfo" "LINKER:--export-dynamic-symbol=fi_fabric2")
     add_test(NAME lane-tests COMMAND lane-tests)
 endif()
 

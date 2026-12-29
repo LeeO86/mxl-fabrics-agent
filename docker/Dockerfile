@@ -39,6 +39,8 @@ RUN git init /tmp/mxl \
     && git -C /tmp/mxl remote add origin https://github.com/dmf-mxl/mxl.git \
     && git -C /tmp/mxl fetch --depth 1 origin "${MXL_REF}" \
     && git -C /tmp/mxl checkout FETCH_HEAD
+COPY docker/patches/ /tmp/patches/
+RUN git -C /tmp/mxl apply /tmp/patches/*.patch
 COPY docker/mxl-vcpkg.json /tmp/mxl-manifest/vcpkg.json
 # The build image has no Python. Insert the vcpkg baseline with sed.
 RUN BASELINE="$(git -C /opt/vcpkg rev-parse HEAD)" \

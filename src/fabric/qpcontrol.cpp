@@ -161,9 +161,10 @@ std::string targetAddress(std::string const& targetInfoJson)
     return {};
 }
 
-Hooks::Hooks(Ops ops, Sink sink)
+Hooks::Hooks(Ops ops, Sink sink, EventSink eventSink)
     : ops_(ops)
     , sink_(std::move(sink))
+    , eventSink_(std::move(eventSink))
 {}
 
 void Hooks::prepare(rdma_cm_id* id, char const* role, Settings const& settings)
@@ -277,12 +278,12 @@ int Hooks::getEvent(rdma_event_channel* channel, rdma_cm_event** event)
     switch ((*event)->event)
     {
     case RDMA_CM_EVENT_ESTABLISHED: established((*event)->id); break;
+    case RDMA_CM_EVENT_DISCONNECTED: disconnected((*event)->id); break;
     case RDMA_CM_EVENT_ADDR_ERROR:
     case RDMA_CM_EVENT_ROUTE_ERROR:
     case RDMA_CM_EVENT_CONNECT_ERROR:
     case RDMA_CM_EVENT_UNREACHABLE:
     case RDMA_CM_EVENT_REJECTED:
-    case RDMA_CM_EVENT_DISCONNECTED:
     case RDMA_CM_EVENT_DEVICE_REMOVAL:
     case RDMA_CM_EVENT_TIMEWAIT_EXIT: forget((*event)->id); break;
     default: break;
@@ -311,6 +312,54 @@ int Hooks::destroyId(rdma_cm_id* id)
     return ops_.destroyId(id);
 }
 
+int Hooks::getAsyncEvent(ibv_context* context, ibv_async_event* event)
+{
+    if (ops_.getAsyncEvent == nullptr)
+    {
+        errno = ENOSYS;
+        return -1;
+    }
+    auto const result = ops_.getAsyncEvent(context, event);
+    if (result != 0 || event == nullptr || !eventSink_)
+    {
+        return result;
+    }
+    bool error = false;
+    switch (event->event_type)
+    {
+    case IBV_EVENT_QP_FATAL:
+    case IBV_EVENT_QP_REQ_ERR:
+    case IBV_EVENT_QP_ACCESS_ERR:
+    case IBV_EVENT_PATH_MIG_ERR: error = true; break;
+    case IBV_EVENT_COMM_EST:
+    case IBV_EVENT_SQ_DRAINED:
+    case IBV_EVENT_PATH_MIG:
+    case IBV_EVENT_QP_LAST_WQE_REACHED: break;
+    default: return result; // not of a queue pair
+    }
+    auto const err = errno;
+    Report report;
+    report.qpNum = event->element.qp->qp_num;
+    if (context != nullptr && context->device != nullptr)
+    {
+        report.device = context->device->name;
+    }
+    {
+        std::lock_guard const lock{mu_};
+        for (auto const& [_, known] : established_)
+        {
+            if (known.qpNum == report.qpNum && known.device == report.device)
+            {
+                report = known;
+                break;
+            }
+        }
+    }
+    eventSink_(report, ops_.eventName != nullptr ? ops_.eventName(event->event_type) : std::to_string(event->event_type), error);
+    errno = err;
+    return result;
+}
+
 std::size_t Hooks::pending() const
 {
     std::lock_guard const lock{mu_};
@@ -321,6 +370,26 @@ void Hooks::forget(rdma_cm_id* id)
 {
     std::lock_guard const lock{mu_};
     pending_.erase(id);
+    established_.erase(id);
+}
+
+void Hooks::disconnected(rdma_cm_id* id)
+{
+    Report report;
+    {
+        std::lock_guard const lock{mu_};
+        pending_.erase(id);
+        auto const it = established_.find(id);
+        if (it == established_.end())
+        {
+            return;
+        }
+        report = it->second;
+    }
+    if (eventSink_)
+    {
+        eventSink_(report, "disconnected", false);
+    }
 }
 
 void Hooks::established(rdma_cm_id* id)
@@ -377,6 +446,10 @@ void Hooks::established(rdma_cm_id* id)
                 report.queryError = std::strerror(rc > 0 ? rc : (errno != 0 ? errno : EINVAL));
             }
         }
+    }
+    {
+        std::lock_guard const lock{mu_};
+        established_[id] = report;
     }
     if (sink_)
     {
@@ -446,6 +519,20 @@ void record(Report const& report)
     else
     {
         log::warn("fabric_qp", fields);
+    }
+}
+
+void recordEvent(Report const& report, std::string const& event, bool error)
+{
+    std::vector<log::Field> const fields{{"event_type", event}, {"role", report.role}, {"flow_id", report.flowId}, {"peer", report.peer},
+        {"local", report.local}, {"remote", report.remote}, {"device", report.device}, {"qp_num", std::to_string(report.qpNum)}};
+    if (error)
+    {
+        log::warn("fabric_qp_event", fields);
+    }
+    else
+    {
+        log::info("fabric_qp_event", fields);
     }
 }
 

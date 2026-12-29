@@ -9,7 +9,7 @@ The image build in `docker/Dockerfile` is the supported path. A local build need
 
 - CMake ≥ 3.24, Ninja, GCC ≥ 12
 - libfabric ≥ 2.3 with the `tcp` and `verbs` providers (`pkg-config`)
-- MXL `218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7` built with `-DMXL_ENABLE_FABRICS_OFI=ON`
+- MXL `218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7` with `docker/patches/*.patch` (`git apply`), built with `-DMXL_ENABLE_FABRICS_OFI=ON`
 - Sony nmos-cpp at `fe303849527394b03bdedc8f161f377fe458bb62` when `-DMFA_WITH_NMOS=ON`
 
 ```bash

@@ -24,10 +24,14 @@ Added:
 - Yes/no settings also take `on` and `off`, and every form in any case.
 - `THIRD_PARTY_LICENSES.md`, and the licence texts in the image under `/usr/share/doc/mxl-fabrics-agent/`.
 - The image of a version is only built after all unit and integration tests of that commit passed. The check that a version exists already stops the release when the registry gives no clear answer.
+- Log `fabric_qp_event`: a queue pair was disconnected or the NIC reported an error of it, with flow, peer and `qp_num` (`verbs`).
+- `mxl_fabrics_agent_replication_read_gap_max_seconds{flow_id}` (destination): the longest time between two reads of what arrived, in the last 10 s.
 - Integration tests for wrong and empty settings, `/livez`, a used port, and a sender switched off and on.
 
 Fixed:
 
+- Over `verbs` a destination had only one receive posted, and the first one only after the connection was up. A grain or block of samples that came before the next was posted could end the connection. It now posts 16 before it accepts the connection (at most one less than the mirror has grains), and one again for each transfer it reads. One that cannot be posted is tried again and logged once. This is a patch to MXL (`docker/patches/`). Only the destination needs the update.
+- Every lost connection of an audio flow left registered memory behind at the source until the agent stopped. The source now closes its side of the connection and opens it again for the next request. It goes on after the last sample it sent.
 - One frozen destination stopped a flow for all destinations that get it over the same source address, for as long as it was frozen, and a slow one delayed them all: the next grain or block of samples waited until every destination had the last one. Each destination now goes on by itself. Only the source needs the update.
 - An agent that got a request for a flow (`POST /api/v1/replications`) while it stopped set the flow up again and could end with a crash (signal 11) instead of 143. It now answers 503 and opens nothing any more.
 - Two agents that start at the same moment with the same temporary directory (two on one host, not in containers of their own) used the same directory for the provider check, and one of them could end with 75 `no_fabric_provider`. Each now has its own.

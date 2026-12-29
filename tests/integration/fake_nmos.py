@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal IS-04 Query/Registration stand-in plus two IS-05 receivers.
+"""Minimal IS-04 Query/Registration stand-in plus IS-05 receivers on two nodes.
 
 The agent's observer polls the Query API. Registration requests are accepted so
 nmos-cpp can heartbeat without a full registry. Receiver state is mutable:
@@ -7,7 +7,8 @@ nmos-cpp can heartbeat without a full registry. Receiver state is mutable:
   curl -X PUT -d '{"master_enable":true,"mxl_domain_id":"...","mxl_flow_id":"..."}' \
        http://127.0.0.1:8870/control
 
-/control2 is a second receiver with the same body.
+/control2 is a second receiver with the same body. /control3 is a receiver on a second node: with
+LOCAL_NODE_IDS two destination agents each take one of the nodes as their own.
 """
 
 import json
@@ -21,11 +22,17 @@ NODE_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 DEVICE_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 RECEIVER_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 RECEIVER2_ID = "dddddddd-dddd-4ddd-8ddd-ddddddddddd2"
+NODE2_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+DEVICE2_ID = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2"
+RECEIVER3_ID = "dddddddd-dddd-4ddd-8ddd-ddddddddddd3"
 
 state = {"master_enable": False, "mxl_domain_id": None, "mxl_flow_id": None}
 state2 = dict(state)
-receiver_states = {RECEIVER_ID: state, RECEIVER2_ID: state2}
-controls = {"/control": state, "/control2": state2}
+state3 = dict(state)
+receiver_states = {RECEIVER_ID: state, RECEIVER2_ID: state2, RECEIVER3_ID: state3}
+receiver_devices = {RECEIVER_ID: DEVICE_ID, RECEIVER2_ID: DEVICE_ID, RECEIVER3_ID: DEVICE2_ID}
+device_nodes = {DEVICE_ID: NODE_ID, DEVICE2_ID: NODE2_ID}
+controls = {"/control": state, "/control2": state2, "/control3": state3}
 registered_nodes = {}
 deleted = []
 
@@ -44,7 +51,7 @@ def active(state):
 def nodes():
     found = [
         {
-            "id": NODE_ID,
+            "id": node_id,
             "version": "0:0",
             "label": "fake-receiver",
             "hostname": "localhost",
@@ -54,6 +61,7 @@ def nodes():
             "clocks": [],
             "interfaces": [],
         }
+        for node_id in device_nodes.values()
     ]
     found.extend(registered_nodes.values())
     return found
@@ -62,12 +70,12 @@ def nodes():
 def devices():
     return [
         {
-            "id": DEVICE_ID,
+            "id": device_id,
             "version": "0:0",
             "label": "fake-device",
-            "node_id": NODE_ID,
+            "node_id": node_id,
             "senders": [],
-            "receivers": list(receiver_states),
+            "receivers": [receiver for receiver, device in receiver_devices.items() if device == device_id],
             "controls": [
                 {
                     "href": f"http://{HOST}:{QUERY_PORT}/x-nmos/connection/v1.2",
@@ -75,6 +83,7 @@ def devices():
                 }
             ],
         }
+        for device_id, node_id in device_nodes.items()
     ]
 
 
@@ -84,7 +93,7 @@ def receivers():
             "id": receiver_id,
             "version": "0:0",
             "label": "fake mxl receiver",
-            "device_id": DEVICE_ID,
+            "device_id": receiver_devices[receiver_id],
             "transport": "urn:x-nmos:transport:mxl",
             "format": "urn:x-nmos:format:data",
             "caps": {},
@@ -115,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/receivers"):
             return self._json(200, receivers())
         if path.endswith("/active"):
-            return self._json(200, active(state2 if RECEIVER2_ID in path else state))
+            return self._json(200, active(next((s for r, s in receiver_states.items() if r in path), state)))
         if path in controls:
             return self._json(200, controls[path])
         if path == "/deleted":

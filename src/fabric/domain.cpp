@@ -239,6 +239,7 @@ struct TargetSlot
     std::string peerHost; // the source host (for the fabric_qp log)
     std::size_t lastBatch = 1; // samples in the last committed batch (a "grain" of a continuous flow)
     std::chrono::steady_clock::time_point deliveredAt{}; // last pass that committed samples or grains
+    std::chrono::steady_clock::time_point readAt{}; // last read of the completions
     GapWindow gaps; // the delivery gaps of a continuous flow (the usual one for replication_late_deliveries_total)
     std::string lastError;
     std::string state = "pending";
@@ -265,7 +266,7 @@ struct InitiatorSlot
     mxlFlowReader reader = nullptr;
     std::uint64_t inode = 0; // the origin's data file when the reader was opened
     std::chrono::steady_clock::time_point checkedAt{}; // last check of that file
-    bool reopen = false;     // the reader reported the origin flow invalid (re-created)
+    bool reopen = false;     // check at once: the reader reported the origin flow invalid (re-created), or closeIdleAudio
     bool continuous = false;
     mxlFlowConfigInfo info{};
     std::string provider;
@@ -796,6 +797,7 @@ public:
             mxlFabricsFreeTargetInfo(existing->second);
             slot.targets.erase(existing);
             slot.targetTexts.erase(destHost);
+            closeIdleAudio(slot);
         }
         mxlFabricsTargetInfo info = nullptr;
         auto const status = mxlFabricsTargetInfoFromString(targetInfo.c_str(), &info);
@@ -1018,6 +1020,21 @@ private:
         closeInitiator(slot);
     }
 
+    // MXL registers new memory for every target added to an audio initiator and gives it back only with the
+    // initiator. So an audio initiator without a target is closed; the next request opens it again (checkOrigin).
+    // It goes on after the last sample sent. Each destination has its own initiator, no other one is held up.
+    void closeIdleAudio(InitiatorSlot& slot)
+    {
+        if (!slot.continuous || !slot.targets.empty() || slot.initiator == nullptr)
+        {
+            return;
+        }
+        auto const primed = slot.primed;
+        closeInitiator(slot);
+        slot.primed = primed;
+        slot.reopen = true;
+    }
+
     // Closes initiator (and with it the connections) and reader; the targets stay to be added again.
     void closeInitiator(InitiatorSlot& slot)
     {
@@ -1082,15 +1099,23 @@ private:
             }
             return;
         }
+        auto const inode = slot.inode;
         if (slot.initiator != nullptr || !openInitiator(slot, nullptr))
         {
             return;
+        }
+        if (slot.inode != inode)
+        {
+            slot.primed = false; // another file: start at its newest
         }
         for (auto const& [_, info] : slot.targets)
         {
             mxlFabricsInitiatorAddTarget(slot.initiator, info);
         }
-        log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
+        if (!invalid) // closeIdleAudio: the origin did not change
+        {
+            log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
+        }
     }
 
     // A lost connection or a transfer that does not complete. From the third in 60 s the row shows `failing`,
@@ -1181,6 +1206,7 @@ private:
             slot.targets.clear();
             slot.targetTexts.clear();
             updateEntryBytes(slot);
+            closeIdleAudio(slot);
             slot.connected = false;
             slot.errors += 1;
             slot.lastError = "connection shut down (failed transfer or closed by the destination)";
@@ -1460,6 +1486,13 @@ private:
         {
             return;
         }
+        // What arrives in between must fit into the posted receives.
+        auto const readAt = std::chrono::steady_clock::now();
+        if (slot.readAt != std::chrono::steady_clock::time_point{})
+        {
+            note(LaneMetric::CompletionRead, std::chrono::duration<double>(readAt - slot.readAt).count());
+        }
+        slot.readAt = readAt;
         auto const errorsBefore = slot.errors;
         auto const grainsBefore = slot.grains;
         // The reads accept the source's connection (rdma_accept and its events): see pumpInitiator.

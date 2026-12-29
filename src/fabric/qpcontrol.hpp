@@ -21,7 +21,8 @@
 // accept the hook sets RDMA_OPTION_ID_ACK_TIMEOUT (level RDMA_OPTION_ID) on the rdma_cm id (the kernel applies it when it moves the
 // queue pair to RTS) and the connect's retry_count (the accepting side's queue pair takes the initiator's). When the
 // connection is established it reads both back from the queue pair (ibv_query_qp) and logs them with the lane's
-// flow and peer (fabric_qp). LD_PRELOAD would not do: the image's binary has file capabilities, and the loader
+// flow and peer (fabric_qp). ibv_get_async_event is hooked too, so that an event of a queue pair (the peer's write was
+// refused, the queue pair failed) is logged with its flow and peer (fabric_qp_event). LD_PRELOAD would not do: the image's binary has file capabilities, and the loader
 // ignores LD_PRELOAD for it.
 //
 // Whether the NIC uses the timeout is the driver's business: mlx5 and rxe do; Linux's in-tree irdma (E810)
@@ -90,14 +91,18 @@ struct Ops
     int (*destroyId)(rdma_cm_id*) = nullptr;
     void (*destroyEp)(rdma_cm_id*) = nullptr;
     int (*queryQp)(ibv_qp*, ibv_qp_attr*, int, ibv_qp_init_attr*) = nullptr;
+    int (*getAsyncEvent)(ibv_context*, ibv_async_event*) = nullptr;
+    char const* (*eventName)(ibv_event_type) = nullptr;
 };
 
 class Hooks
 {
 public:
     using Sink = std::function<void(Report const&)>;
+    // An event of a queue pair: `report` as at its establishment (only device and qpNum when it is not known).
+    using EventSink = std::function<void(Report const&, std::string const& event, bool error)>;
 
-    explicit Hooks(Ops ops, Sink sink = {});
+    explicit Hooks(Ops ops, Sink sink = {}, EventSink eventSink = {});
 
     int connect(rdma_cm_id* id, rdma_conn_param* param);
     int accept(rdma_cm_id* id, rdma_conn_param* param);
@@ -105,6 +110,8 @@ public:
     int destroyId(rdma_cm_id* id);
     // libfabric closes a connected endpoint with rdma_destroy_ep, which destroys the id inside librdmacm.
     void destroyEp(rdma_cm_id* id);
+    // Events of any queue pair of the device: libfabric reads them on whichever lane polls first.
+    int getAsyncEvent(ibv_context* context, ibv_async_event* event);
 
     // Connections set up and not yet established or gone.
     std::size_t pending() const;
@@ -112,12 +119,15 @@ public:
 private:
     void prepare(rdma_cm_id* id, char const* role, Settings const& settings);
     void established(rdma_cm_id* id);
+    void disconnected(rdma_cm_id* id);
     void forget(rdma_cm_id* id);
 
     Ops ops_;
     Sink sink_;
+    EventSink eventSink_;
     mutable std::mutex mu_;
     std::map<rdma_cm_id*, Report> pending_;
+    std::map<rdma_cm_id*, Report> established_; // until the id is destroyed
 };
 
 // How fabric_qp judges a queue pair. checked: it reported a timeout to compare (irdma reports none). applied: what
@@ -133,6 +143,8 @@ Verdict judge(Report const& report);
 
 // The agent's sink: logs fabric_qp (info, warn when not applied) and counts it for fabric_qp_established_total.
 void record(Report const& report);
+// The agent's event sink: logs fabric_qp_event (warn for an error).
+void recordEvent(Report const& report, std::string const& event, bool error);
 
 // fabric_qp_established_total: by role, the read-back ack_timeout ("unreported" when the driver reports none) and
 // retry count ("unknown" for both when ibv_query_qp failed).

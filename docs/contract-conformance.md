@@ -60,7 +60,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 
 | id | status | evidence |
 | --- | --- | --- |
-| MF-MXL-15 | met | Pinned commit: `MXL_REF` in `docker/Dockerfile`, the same commit in `.github/workflows/ci.yaml` and `src/version.hpp` |
+| MF-MXL-15 | met | Pinned commit: `MXL_REF` in `docker/Dockerfile`, the same commit in `.github/workflows/ci.yaml` and `src/version.hpp`; changed by `docker/patches/` |
 | MF-MXL-16 | not applicable | Same commit for all functions is a property of an installation; the agent shows its pin in `/api/v1/info`, the `startup` log line and the image label |
 | MF-MXL-17 | met | Pin change announced separately: the pin has not changed since the first release (history of `docker/Dockerfile`); the first entry of `CHANGELOG.md` names the commit |
 
