@@ -200,3 +200,54 @@ TEST_CASE("a config file that cannot be written whole keeps the last good one")
     CHECK(after.str() == good.str());
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("yes/no settings take true/false, 1/0, yes/no and on/off in any case, and nothing else")
+{
+    auto values = baseValues();
+    for (char const* text : {"true", "True", "TRUE", "1", "yes", "YES", "on", "On"})
+    {
+        values["MXL_CLEANUP_ON_EXIT"] = text;
+        CHECK(parseConfig(values).cleanup_mirrors_on_exit);
+    }
+    for (char const* text : {"false", "False", "0", "no", "No", "off", "OFF"})
+    {
+        values["WEB_ENABLE"] = text;
+        CHECK_FALSE(parseConfig(values).web_enable);
+    }
+    values["WEB_ENABLE"] = "true";
+    for (char const* text : {"ture", "2", "y", "enabled", "true "})
+    {
+        values["NMOS_ENABLE"] = text;
+        CHECK_THROWS_WITH_AS(parseConfig(values), doctest::Contains("NMOS_ENABLE"), ConfigError);
+    }
+    values["NMOS_ENABLE"] = "true";
+    values["LOG_LEVEL"] = "verbose";
+    CHECK_THROWS_WITH_AS(parseConfig(values), doctest::Contains("LOG_LEVEL"), ConfigError);
+}
+
+TEST_CASE("an empty value means that the setting is not set")
+{
+    setenv("HOSTNAME", "agent-host", 1);
+    auto const cfg = parseConfig({{"HOST_ID", ""}, {"MXL_ROOT", ""}, {"STATE_DIR", ""}, {"NMOS_ENABLE", ""}, {"WEB_ENABLE", ""},
+        {"METRICS_PER_FLOW", ""}, {"WEB_PORT", ""}, {"LOG_LEVEL", ""}, {"MIRROR_MODE", ""}, {"PEERS", ""}, {"NMOS_LABEL", ""},
+        {"NMOS_HOST_ADDRESS", ""}, {"NMOS_QUERY_PORT", ""}});
+    CHECK(cfg.host_id == "agent-host");
+    CHECK(cfg.mxl_root == "/Volumes/mxl");
+    CHECK(cfg.state_dir == "/config");
+    CHECK(cfg.nmos_enable);
+    CHECK(cfg.web_enable);
+    CHECK(cfg.metrics_per_flow);
+    CHECK(cfg.web_port == 8095);
+    CHECK(cfg.log_level == "info");
+    CHECK(cfg.mirror_mode == "eager");
+    CHECK(cfg.nmos_label == "agent-host");
+    CHECK(cfg.nmos_query_port == 3211);
+
+    // An empty environment value leaves the one of the file, and does not collide with its second name.
+    std::map<std::string, ValueOrigin> origin;
+    auto const layered = loadLayered({{"HOST_ID", "h"}, {"WEB_PORT", "9000"}},
+        {{"WEB_PORT", ""}, {"MXL_ROOT", "/dev/shm/a"}, {"MXL_DOMAIN_SCAN_PATH", ""}}, &origin);
+    CHECK(layered.web_port == 9000);
+    CHECK(origin.at("WEB_PORT") == ValueOrigin::File);
+    CHECK(layered.mxl_root == "/dev/shm/a");
+}
