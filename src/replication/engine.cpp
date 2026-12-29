@@ -845,6 +845,8 @@ std::vector<ReplicaView> ReplicationEngine::status() const
             view.errors = row.errors;
             view.head = row.head;
             view.gaps = row.gaps;
+            view.skipped = row.skipped;
+            view.local_addr = row.local_addr;
             view.last_error = row.last_error;
             view.fallback = row.fallback;
             view.cq_depth = row.cq_depth;

@@ -47,6 +47,8 @@ struct ReplicaView
     std::int64_t lag = 0;
     double lag_ms = 0; // destination: the lag in milliseconds at the flow's rate
     std::uint64_t gaps = 0; // source: origin indexes never written, passed over
+    std::uint64_t skipped = 0; // source: grains or samples this destination missed because it was too slow
+    std::string local_addr;    // source: the address the destination is reached from
     std::string last_error;
     bool fallback = false;
     int cq_depth = 0;

@@ -1502,6 +1502,7 @@ void Controller::renderMetrics()
             else
             {
                 metrics_.setCounter("replication_origin_gaps_total", static_cast<double>(row.gaps), {{"flow_id", row.flow_id}, {"peer", row.peer}});
+                metrics_.setCounter("replication_skipped_total", static_cast<double>(row.skipped), {{"flow_id", row.flow_id}, {"peer", row.peer}});
             }
         }
     }
@@ -1926,6 +1927,11 @@ HttpResponse Controller::handle(HttpRequest const& request)
             obj["lag_grains"] = picojson::value(static_cast<double>(row.lag));
             obj["lag_ms"] = picojson::value(row.lag_ms);
             obj["origin_gaps"] = picojson::value(static_cast<double>(row.gaps));
+            if (row.role == "source")
+            {
+                obj["skipped"] = picojson::value(static_cast<double>(row.skipped));
+                obj["local_fabric_addr"] = picojson::value(row.local_addr);
+            }
             obj["last_error"] = picojson::value(row.last_error);
             obj["fallback"] = picojson::value(row.fallback);
             obj["failing"] = picojson::value(row.failing);

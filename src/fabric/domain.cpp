@@ -252,9 +252,14 @@ struct TargetSlot
     std::vector<PendingSamples> pendingSamples;
 };
 
+// So many passes that waited for a destination (about 20 ms for audio; a normal transfer takes one or two) mean that
+// it is slow or frozen. After a stall of the lane's own thread there are only a few.
+constexpr int kHeldUpPasses = 10;
+
 struct InitiatorSlot
 {
     std::string flowId;
+    std::string peer; // the destination, kept when its target is gone
     FabricEndpoint endpoint; // where reader and initiator were opened (provider after a fallback), to open them again
     mxlFabricsInitiator initiator = nullptr;
     mxlFlowReader reader = nullptr;
@@ -270,6 +275,8 @@ struct InitiatorSlot
     std::uint64_t errors = 0;
     std::uint64_t head = 0;
     std::uint64_t gaps = 0; // origin indexes passed over because the writer never wrote them
+    std::uint64_t skipped = 0; // grains or samples overwritten in the origin while the destination was waited for
+    int waits = 0; // passes in a row that waited for the destination (connection or transfer)
     std::uint64_t nextIndex = 0;
     std::uint64_t sampleHead = 0;
     bool primed = false;
@@ -812,6 +819,8 @@ public:
             return false;
         }
         slot.targets.emplace(destHost, info);
+        slot.peer = destHost;
+        slot.waits = kHeldUpPasses; // what it missed up to now is its own loss
         slot.targetTexts[destHost] = targetInfo;
         updateEntryBytes(slot);
         slot.connected = false;
@@ -1181,6 +1190,7 @@ private:
         }
         if (progress == MXL_ERR_NOT_READY)
         {
+            slot.waits = std::min(slot.waits + 1, kHeldUpPasses);
             // NOT_READY also means transfers still in flight (verbs, most passes).
             // Only an initiator that never connected to its current targets is pending.
             if (!slot.connected)
@@ -1286,7 +1296,9 @@ private:
         }
         if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
         {
-            slot.nextIndex = mxlGetCurrentIndex(&slot.info.common.grainRate);
+            auto const current = mxlGetCurrentIndex(&slot.info.common.grainRate);
+            slot.skipped += current > slot.nextIndex ? current - slot.nextIndex : 0;
+            slot.nextIndex = current;
             return;
         }
         if (status == MXL_ERR_FLOW_INVALID)
@@ -1370,8 +1382,17 @@ private:
         auto const status = mxlFlowReaderGetSamplesNonBlocking(slot.reader, slot.sampleHead + count, count, &payload);
         if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
         {
-            // The origin's ring has already written over them: they are not in the mirror.
-            stats_.missingSamples += runtime.headIndex - slot.sampleHead;
+            // The origin's ring has already written over them: they are not in the mirror. The destination's own loss
+            // when it was waited for; otherwise they are missing at the input, once for all destinations.
+            if (slot.waits >= kHeldUpPasses)
+            {
+                slot.skipped += runtime.headIndex - slot.sampleHead;
+            }
+            else if (auto const from = std::max(slot.sampleHead, inputMissedUpTo_); runtime.headIndex > from)
+            {
+                stats_.missingSamples += runtime.headIndex - from;
+                inputMissedUpTo_ = runtime.headIndex;
+            }
             slot.sampleHead = runtime.headIndex;
             return;
         }
@@ -1404,6 +1425,7 @@ private:
             slot.grains += 1;
             slot.bytes += count * sampleBytes;
             slot.sampleHead += count;
+            slot.waits = 0;
             slot.lastTransfer = "head=" + std::to_string(slot.sampleHead) + " samples=" + std::to_string(count);
             slot.inFlight = true;
             slot.sampleSentAt = std::chrono::steady_clock::now();
@@ -1652,6 +1674,8 @@ private:
             row.errors = slot.errors;
             row.head = slot.head;
             row.gaps = slot.gaps;
+            row.skipped = slot.skipped;
+            row.local_addr = slot.endpoint.node;
             row.last_error = slot.lastError;
             row.fallback = slot.fallback;
             row.failing = slot.losses.failing(std::chrono::steady_clock::now());
@@ -1659,10 +1683,7 @@ private:
             {
                 row.last_transfer = slot.lostTransfer;
             }
-            if (!slot.targets.empty())
-            {
-                row.peer = slot.targets.begin()->first;
-            }
+            row.peer = slot.peer;
             rows_.push_back(std::move(row));
         }
     }
@@ -1677,6 +1698,7 @@ private:
     std::vector<FabricRow> rows_;
     bool keepFlows_ = false;
     LaneStats stats_;
+    std::uint64_t inputMissedUpTo_ = 0; // the last sample counted in stats_.missingSamples
     std::array<RollingMax, kLaneMetrics> maxes_{};
 };
 
