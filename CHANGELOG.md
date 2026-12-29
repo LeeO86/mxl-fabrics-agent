@@ -27,6 +27,7 @@ Added:
 
 Fixed:
 
+- An agent that got a request for a flow (`POST /api/v1/replications`) while it stopped set the flow up again and could end with a crash (signal 11) instead of 143. It now answers 503 and opens nothing any more.
 - Two agents that start at the same moment with the same temporary directory (two on one host, not in containers of their own) used the same directory for the provider check, and one of them could end with 75 `no_fabric_provider`. Each now has its own.
 
 Changed:

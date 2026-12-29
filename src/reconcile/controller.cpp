@@ -1950,6 +1950,10 @@ HttpResponse Controller::handle(HttpRequest const& request)
     }
     if (request.method == "POST" && request.path == "/api/v1/replications")
     {
+        if (stopping_)
+        {
+            return json(503, "{\"error\":\"stopping\"}");
+        }
         auto const body = json::parse(request.body);
         if (!body.is<picojson::object>())
         {
@@ -2192,7 +2196,7 @@ HttpResponse Controller::testPeer(std::string const& hostId)
     }
     auto dom = engine_.domain(localDir.string(), id);
     std::uint64_t index = 0;
-    if (!dom->commitPattern(id, &index, &error))
+    if (!dom || !dom->commitPattern(id, &index, &error))
     {
         body["ok"] = picojson::value(false);
         body["error"] = picojson::value(error);

@@ -148,11 +148,14 @@ for want in '"role":"destination"' 'an origin grain header says ' 'payload bytes
   [[ "$line" == *"$want"* ]] || { show; fail "replication_failing lacks $want"; }
 done
 # The destination starts the replication anew when the source's agent is back: three failures again.
-for ((i = 0; i < 75; i++)); do reps_b | grep -q '"failing":true' && break; sleep 0.2; done
-reps_b | grep -q '"failing":true' || { show; fail "/api/v1/replications does not say failing"; }
+# Until it noticed the restart it still shows the state from before.
+for ((i = 0; i < 75; i++)); do grep -q '"peer_restarted"' "$LOGB" && break; sleep 0.2; done
+grep -q '"peer_restarted"' "$LOGB" || { show; fail "the destination did not notice the restart of the source's agent"; }
+for ((i = 0; i < 75; i++)); do reps=$(reps_b); [[ "$reps" == *'"failing":true'* ]] && break; sleep 0.2; done
+[[ "$reps" == *'"failing":true'* ]] || { show; fail "/api/v1/replications does not say failing"; }
 for ((i = 0; i < 10; i++)); do curl -sf http://127.0.0.1:18192/metrics | grep -q '^mxl_fabrics_agent_replications_failing 1' && break; sleep 0.2; done
 (( i < 10 )) || { show; fail "the gauge replications_failing is not 1"; }
-reps_b | grep -q '"layout_mismatch":"an origin grain header says' || { show; fail "/api/v1/replications has no layout_mismatch"; }
+[[ "$reps" == *'"layout_mismatch":"an origin grain header says'* ]] || { show; fail "/api/v1/replications has no layout_mismatch"; }
 sleep 5
 kill -0 "$PID_B" 2>/dev/null || { show; fail "the destination's agent crashed"; }
 reps_b | grep -q '"origin_layout":"inode=[0-9]* ring=50 slice=5120 grain_size=.* slices=1080 grain_file=5537792"' ||

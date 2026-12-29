@@ -1042,7 +1042,7 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   stopped → the source logs a few lines, not one per pass → destination back →
   replication resumes.
 - `tests/integration/shutdown.sh`: start, `/readyz` after registration, SIGTERM,
-  exit 143, the registry records DELETE, and only this agent's mirror directory
+  a request for a flow meanwhile gets 503, exit 143, the registry records DELETE, and only this agent's mirror directory
   is removed.
 - `tests/integration/invalid_grains.sh`: an origin with three of four grains
   committed invalid, then one whose grains are committed in two parts → the
@@ -1063,6 +1063,9 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   and on again after 0, 1 and 5 s → `idle origin_missing` and the first grain
   after "on" within 1.5 s, the same mirror file, no sample lost in another flow
   of the domain.
+- `tests/integration/source_reopen.sh`: the origin's writer starts over and the
+  destination does not notice → the source opens the flow again by itself, once,
+  and the mirror gets the full rate.
 - `tests/integration/port_wait.sh`: a port in use for 6 s → the agent waits and
   starts; for good → 75 after 30 s; SIGTERM during the wait → 143.
 - `tests/integration/idle_connections.sh`: 1200 connections that send nothing,
