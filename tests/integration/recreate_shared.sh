@@ -153,11 +153,12 @@ if ! rate=$("$WRITER" rate "$B/mirror-$DOMAIN_ID" "$FLOW_ID" 8 45); then
 fi
 say "after the re-create: $rate"
 
-# One close per replication and one reopen (the replication without a target stays closed);
+# One close per replication and at most one reopen (the replication without a target stays closed; no reopen when
+# the destination saw the gap first and asked again, the source then opens the flow for that request);
 # 1.7.4 logged a close and a reopen about every second.
 changed=$(grep '"origin_changed"' "$LOGA" | grep -c "$FLOW_ID" || true)
 reopened=$(grep '"origin_reopened"' "$LOGA" | grep -c "$FLOW_ID" || true)
 (( changed >= 1 && changed <= 3 )) || { show; fail "origin_changed $changed times, expected 2 (one per replication)"; }
-(( reopened >= 1 && reopened <= 2 )) || { show; fail "origin_reopened $reopened times, expected 1"; }
+(( reopened <= 2 )) || { show; fail "origin_reopened $reopened times, expected at most 1"; }
 say "origin_changed $changed, origin_reopened $reopened"
 say "passed"
