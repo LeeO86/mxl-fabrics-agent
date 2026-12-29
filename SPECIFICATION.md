@@ -578,9 +578,11 @@ for these decisions.
 2. Destination sets up a Fabrics **target** on the mirror flow's writer, bound to
    `local_fabric_addr` for that peer, and serialises its TargetInfo.
 3. Destination `POST /replications` to the source with the serialised TargetInfo.
-4. Source opens (or reuses) one MXL reader and one Fabrics **initiator** per
-   origin flow, and adds the target. One initiator serves all destinations of a
-   flow (fan-out).
+4. Source opens one Fabrics **initiator** per origin flow and destination, and
+   adds the target; the destinations share the flow's MXL reader and its lane. An
+   initiator is ready for the next grain only when all its targets have the last
+   one, so with a shared one (up to 1.8.0, for destinations over the same source
+   address) a frozen destination stopped the flow for all.
 5. Data flows. Destination drains completions (§9).
 6. When demand disappears (receiver disabled, switched to another flow, or
    deleted) the destination waits `RELEASE_GRACE_MS` (default 2000, to absorb
@@ -662,7 +664,7 @@ the set of hosts or the choice changes and exports `origin_conflicts`.
   it, so a request that took the lane meanwhile keeps it; the reconcile pass
   sweeps idle lanes once per pass.
 - Initiator side: for each new grain index available in the origin reader
-  (blocking wait with short timeout), transfer that grain to all targets.
+  (blocking wait with short timeout), transfer that grain to the target.
   Continuous (audio) flows use MXL's sample transfer. One transfer carries
   every sample written since the last one, up to what the targets' bounce
   buffer entry holds (its size is in the target info; MXL sizes it from the
@@ -1066,6 +1068,10 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
 - `tests/integration/source_reopen.sh`: the origin's writer starts over and the
   destination does not notice → the source opens the flow again by itself, once,
   and the mirror gets the full rate.
+- `tests/integration/frozen_destination.sh`: two destinations over the same source
+  address, one frozen for 7 s → the other one loses no grain and no sample, the
+  frozen one comes back; then one stopped 40 times for 60 ms → no late deliveries
+  at the other one.
 - `tests/integration/port_wait.sh`: a port in use for 6 s → the agent waits and
   starts; for good → 75 after 30 s; SIGTERM during the wait → 143.
 - `tests/integration/idle_connections.sh`: 1200 connections that send nothing,

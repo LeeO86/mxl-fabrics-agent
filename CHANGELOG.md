@@ -9,11 +9,10 @@ Changes to know before the update:
 - Domain and flow ids are compared as UUIDs, and the agent writes them in small letters. An origin with capital letters in its id gets a mirror directory with small letters. A directory with capital letters from an older version is not used any more; remove it by hand. Update all agents of such a mesh together.
 - The image has no moving tags `X.Y` and `X` any more. Use `X.Y.Z` or the digest. The existing short tags stay on 1.8.0.
 - No value that started before ends with exit 78 now. A step back to 1.8.0 needs nothing, only empty values and `on`/`off` are read the old way again.
-
 - The agent waits up to 30 s for `WEB_PORT`, `NMOS_PORT` and `NMOS_PORT+1` when one is in use, then exits 75 as before. Before, it exited 75 at once.
 - A flow that goes or comes at the origin is seen by the other agents in about 0.3 s, before in up to 4 s. A short gap that was not seen before is now seen: a function that deletes its whole domain on a restart always loses its mirror when no process reads it (before only when a poll fell into the gap). Both agents need this version, with an older one it works as before.
-
 - Connections to `WEB_PORT` that send nothing, or do not read their answer, for 10 s are closed. With 256 connections waiting for their request, a new one closes the oldest. Before, each held one thread and one file descriptor for as long as it stayed open, and enough of them left `/livez` without an answer.
+- A flow sent to several destinations has one replication for each of them at the source, in `/api/v1/replications` and in the metrics with `role="source"` (one series per `peer`). Before, destinations over the same source address shared one, shown with the first `peer` only. The transfer counts of such a flow (`sample_transfer_seconds`, `grain_transfer_seconds`) are higher by the number of destinations. Over `verbs` the source registers the flow's memory once per destination.
 
 Added:
 
@@ -27,6 +26,7 @@ Added:
 
 Fixed:
 
+- One frozen destination stopped a flow for all destinations that get it over the same source address, for as long as it was frozen, and a slow one delayed them all: the next grain or block of samples waited until every destination had the last one. Each destination now goes on by itself. Only the source needs the update.
 - An agent that got a request for a flow (`POST /api/v1/replications`) while it stopped set the flow up again and could end with a crash (signal 11) instead of 143. It now answers 503 and opens nothing any more.
 - Two agents that start at the same moment with the same temporary directory (two on one host, not in containers of their own) used the same directory for the provider check, and one of them could end with 75 `no_fabric_provider`. Each now has its own.
 

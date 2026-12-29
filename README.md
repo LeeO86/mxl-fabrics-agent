@@ -57,7 +57,7 @@ Check the device with `ibv_devinfo`. Put the fabric addresses in the peer map. O
 ]
 ```
 
-One origin flow sent to both peers uses one reader and initiator per local address. MTU must match on each link. `PROVIDER_FALLBACK=tcp` retries a link on TCP if verbs setup fails and marks that replication `fallback: true`.
+One origin flow sent to several peers uses one reader and one initiator per peer, so a slow or frozen peer does not hold up the others. MTU must match on each link. `PROVIDER_FALLBACK=tcp` retries a link on TCP if verbs setup fails and marks that replication `fallback: true`.
 
 The agent watches each peer's link: the carrier of the local interface that holds `local_fabric_addr` (or `FABRIC_INTERFACE`), and that some interface holds the address at all. A dead link is `link_down` with the reason in `/api/v1/peers` and `/api/v1/replications`, `mxl_fabrics_agent_peer_up{peer,interface}` is 0, and the log has one `peer_link_down` line. The destination then drops its targets for that peer and retries nothing; when the link is back (`peer_link_up`) it sets up fresh ones. libfabric's `verbs` provider keeps the address list of the process's first `fi_getinfo`, so an address that was missing when the agent started stayed unknown after it came back, until a restart ("provider verbs has no interface for …", the peer saw `http 500`); since 1.3.1 the agent builds that list again when an interface holds the address with carrier (`fabric_interfaces_rescanned`). `mxl_fabrics_agent_peer_rdma_retransmits_total{peer,device}` is the RDMA device's `RetransSegs` (irdma): a lossy link shows there first. Flows are not relayed over a third host.
 

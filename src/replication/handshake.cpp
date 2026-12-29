@@ -29,22 +29,8 @@ PostResult HandshakeTable::post(PostRequest const& request)
             }
         }
     }
-    for (auto& row : rows_)
-    {
-        if (row.flow_id == request.flow_id && row.domain_id == request.domain_id && row.local_addr == request.local_addr &&
-            row.provider == request.provider)
-        {
-            TargetSlot slot;
-            slot.dest_host_id = request.dest_host_id;
-            slot.target_info = request.target_info;
-            slot.state = "pending";
-            row.targets.push_back(slot);
-            result.replication_id = row.id;
-            result.state = "pending";
-            result.created = true;
-            return result;
-        }
-    }
+    // A replication, and so an MXL initiator, of its own for each destination: an initiator is ready for the next
+    // grain only when all its targets have the last one, so a slow or frozen destination would hold up the others.
     SourceReplication row;
     row.id = uuidV4().str();
     row.domain_id = request.domain_id;
