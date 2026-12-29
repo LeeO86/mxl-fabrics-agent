@@ -52,7 +52,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 | MF-MXL-9 | not applicable | No history setting of its own: a mirror copies the origin domain's `options.json` (README "tmpfs size") |
 | MF-MXL-10 | met | Number, format, history of written flows: README "tmpfs size" (table and formula per mirrored flow) |
 | MF-MXL-11 | gap | Audio commit size hint: `mxlCreateFlowWriter` is called without writer options in `src/fabric/domain.cpp`, the hint is not set |
-| MF-MXL-12 | met | Source stops, disappears, is recreated: inode check and `MXL_ERR_FLOW_INVALID` lead to a reopen (`src/fabric/domain.cpp`); `tests/integration/tcp_mesh.sh` (re-created flow), `rebuild.sh`, `recreate_shared.sh`, `mirror_vanished.sh`. Writer pause, stop, replace, kill and a removed domain have lab results in the pull request, not a repository test |
+| MF-MXL-12 | met | Source stops, disappears, is recreated: inode check and `MXL_ERR_FLOW_INVALID` lead to a reopen (`src/fabric/domain.cpp`); `tests/integration/tcp_mesh.sh` (re-created flow), `rebuild.sh`, `recreate_shared.sh`, `sender_off_on.sh`, `mirror_vanished.sh`. Writer pause, stop, replace, kill and a removed domain have lab results in the pull request, not a repository test |
 | MF-MXL-13 | met | Late or missing grains tolerated and counted: `MXL_ERR_OUT_OF_RANGE_TOO_LATE` handling in `src/fabric/domain.cpp`, `replication_origin_gaps_total`, `input_missing_samples_total` (audio); `tests/integration/tcp_mesh.sh` (flow with gaps), `invalid_grains.sh` |
 | MF-MXL-14 | not applicable | No read delay: the source sends each grain when it is committed. Readers of a mirror choose their own delay (README "What a media function needs", point 5) |
 
@@ -139,7 +139,7 @@ Paths are relative to the repository root. "Not tested" never means a test faile
 | --- | --- | --- |
 | MF-NET-1 | met | `WEB_PORT`, `NMOS_PORT` (WebSocket on `NMOS_PORT` + 1), `FABRIC_PORT_BASE` and `FABRIC_PORT_COUNT`: `src/config/config.cpp`, README "Ports" |
 | MF-NET-2 | met | Two agents on one machine with different ports: `tests/integration/tcp_mesh.sh` |
-| MF-NET-3 | met | Port not bound exits 75: `http_bind_failed` in `src/main.cpp`; NMOS start failure sets `fatal_ = 75` in `Controller::start()`; SPECIFICATION.md §12.6. No test |
+| MF-NET-3 | met | A port in use is waited for up to 30 s, then exit 75: `waitForPort()` in `src/main.cpp`; NMOS start failure sets `fatal_ = 75` in `Controller::start()`; SPECIFICATION.md §12.6; `tests/integration/port_wait.sh` |
 | MF-NET-4 | partly | Host networking is needed for RDMA and the reason is documented (README "Running on the platform"). Missing: a run on an isolated container network with the `tcp` provider is not tested; every example uses host networking |
 | MF-NET-5 | not applicable | No optional listeners; the rebuild test hook is off by default (`MIRROR_ADMIN_REBUILD`). Note: `/api/v1` has no authentication (README "Test hook") |
 | MF-NET-6 | not applicable | No listener that is used only inside the container |

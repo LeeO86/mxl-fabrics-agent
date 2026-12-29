@@ -22,6 +22,16 @@ void writeFile(std::filesystem::path const& path, std::string const& body)
     std::ofstream out(path, std::ios::trunc);
     out << body;
 }
+
+// An instance on a mirror domain, which the agent may still have to create: waits up to 10 s for its directory.
+mxlInstance openMirrorDomain(std::string const& domain)
+{
+    for (int i = 0; i < 100 && !std::filesystem::exists(domain); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return mxlCreateInstance(domain.c_str(), "");
+}
 } // namespace
 
 int readFlow(std::string const& domain, std::string const& flowId, int seconds)
@@ -234,7 +244,7 @@ int writeVideo(std::string const& domain, std::string const& domainId, std::stri
 // how many with the payload of their own index), valid grains with another payload, and indexes missed.
 int auditFlow(std::string const& domain, std::string const& flowId, int seconds)
 {
-    auto* instance = mxlCreateInstance(domain.c_str(), "");
+    auto* instance = openMirrorDomain(domain);
     if (instance == nullptr)
     {
         return 1;
@@ -327,7 +337,7 @@ int auditFlow(std::string const& domain, std::string const& flowId, int seconds)
 // for `seconds` after the first one. Fails below `minRate` grains per second.
 int rateFlow(std::string const& domain, std::string const& flowId, int seconds, double minRate)
 {
-    auto* instance = mxlCreateInstance(domain.c_str(), "");
+    auto* instance = openMirrorDomain(domain);
     if (instance == nullptr)
     {
         return 1;
@@ -478,7 +488,7 @@ int writeAudio(std::string const& domain, std::string const& domainId, std::stri
 // channels, for `seconds` after the first one. Fails below `minRate` samples per second.
 int sampleRateFlow(std::string const& domain, std::string const& flowId, int seconds, double minRate)
 {
-    auto* instance = mxlCreateInstance(domain.c_str(), "");
+    auto* instance = openMirrorDomain(domain);
     if (instance == nullptr)
     {
         return 1;

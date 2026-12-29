@@ -82,7 +82,7 @@ Inventory parseInventoryJson(std::string const& body)
     return inventory;
 }
 
-std::uint32_t nextPollCount(PeerSnapshot const* previous, PeerSnapshot const& now)
+std::uint32_t nextPollCount(PeerSnapshot const* previous, PeerSnapshot const& now, bool regular)
 {
     if (!now.up)
     {
@@ -90,9 +90,9 @@ std::uint32_t nextPollCount(PeerSnapshot const* previous, PeerSnapshot const& no
     }
     if (previous == nullptr || !previous->up || previous->boot_id != now.boot_id)
     {
-        return 1;
+        return regular ? 1 : 0;
     }
-    return previous->polls + 1;
+    return previous->polls + (regular ? 1 : 0);
 }
 
 bool inventorySettled(PeerSnapshot const& peer)
@@ -237,12 +237,31 @@ std::vector<PeerSnapshot> PeerManager::mergeUnlocked() const
     return peers;
 }
 
+void PeerManager::announce()
+{
+    std::lock_guard const lock{mu_};
+    announce_ = true;
+}
+
+bool PeerManager::pollSoon(std::string const& hostId)
+{
+    std::lock_guard const lock{mu_};
+    if (std::none_of(live_.begin(), live_.end(), [&](auto const& peer) { return peer.host_id == hostId; }))
+    {
+        return false;
+    }
+    soon_.insert(hostId);
+    return true;
+}
+
 void PeerManager::loop()
 {
+    auto nextPoll = std::chrono::steady_clock::now();
     while (true)
     {
         Config cfg;
-        std::vector<PeerSnapshot> peers;
+        std::vector<std::string> tell;
+        std::set<std::string> soon;
         {
             std::lock_guard const lock{mu_};
             if (stop_)
@@ -250,80 +269,112 @@ void PeerManager::loop()
                 return;
             }
             cfg = cfg_;
-            peers = mergeUnlocked();
+            if (std::exchange(announce_, false))
+            {
+                for (auto const& peer : live_)
+                {
+                    if (peer.up)
+                    {
+                        tell.push_back(peer.control_url);
+                    }
+                }
+            }
+            soon = std::exchange(soon_, {});
         }
-        auto const pollStart = std::chrono::steady_clock::now();
+        for (auto const& url : tell)
+        {
+            picojson::object body;
+            body["host_id"] = picojson::value(cfg.host_id);
+            httpRequest("POST", url + "/inventory/changed", picojson::value(body).serialize(), std::chrono::milliseconds(500));
+        }
+        if (std::chrono::steady_clock::now() >= nextPoll)
+        {
+            poll(cfg, {});
+            nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
+        }
+        else if (!soon.empty())
+        {
+            poll(cfg, soon);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+// Reads the peers in `only`, or all of them (the regular poll) when it is empty.
+void PeerManager::poll(Config const& cfg, std::set<std::string> const& only)
+{
+    std::vector<PeerSnapshot> peers;
+    {
+        std::lock_guard const lock{mu_};
+        peers = only.empty() ? mergeUnlocked() : live_;
+    }
+    auto const pollStart = std::chrono::steady_clock::now();
+    for (auto& peer : peers)
+    {
+        if (!only.empty() && only.count(peer.host_id) == 0)
+        {
+            continue;
+        }
+        if (peer.host_id == cfg.host_id || peer.control_url.empty())
+        {
+            peer.up = false;
+            peer.error = peer.control_url.empty() ? "no control url" : "";
+            continue;
+        }
+        auto const info = httpRequest("GET", peer.control_url + "/info");
+        auto const inventory = httpRequest("GET", peer.control_url + "/inventory");
+        if (info.status != 200 || inventory.status != 200)
+        {
+            peer.up = false;
+            peer.error = info.error.empty() ? inventory.error : info.error;
+            if (peer.error.empty())
+            {
+                peer.error = "http " + std::to_string(info.status);
+            }
+            continue;
+        }
+        peer.up = true;
+        peer.error.clear();
+        auto const infoJson = json::parse(info.body);
+        if (infoJson.is<picojson::object>())
+        {
+            peer.boot_id = json::asString(infoJson.get<picojson::object>(), "boot_id").value_or("");
+        }
+        peer.inventory = parseInventoryJson(inventory.body);
+        peer.revision = peer.inventory.revision;
+    }
+    auto const pollSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - pollStart).count();
+    log::debug("peer_poll_timing", {{"peers", std::to_string(peers.size())}, {"ms", std::to_string(pollSeconds * 1000.0)}});
+    bool changed = false;
+    {
+        std::lock_guard const lock{mu_};
+        pollMax_ = std::max(pollMax_, pollSeconds);
+        if (peers.size() != live_.size())
+        {
+            changed = true;
+        }
         for (auto& peer : peers)
         {
-            if (peer.host_id == cfg.host_id || peer.control_url.empty())
+            auto const previous = std::find_if(live_.begin(), live_.end(), [&](auto const& p) { return p.host_id == peer.host_id; });
+            if (!only.empty() && only.count(peer.host_id) == 0)
             {
-                peer.up = false;
-                peer.error = peer.control_url.empty() ? "no control url" : "";
                 continue;
             }
-            auto const info = httpRequest("GET", peer.control_url + "/info");
-            auto const inventory = httpRequest("GET", peer.control_url + "/inventory");
-            if (info.status != 200 || inventory.status != 200)
-            {
-                peer.up = false;
-                peer.error = info.error.empty() ? inventory.error : info.error;
-                if (peer.error.empty())
-                {
-                    peer.error = "http " + std::to_string(info.status);
-                }
-                continue;
-            }
-            peer.up = true;
-            peer.error.clear();
-            auto const infoJson = json::parse(info.body);
-            if (infoJson.is<picojson::object>())
-            {
-                peer.boot_id = json::asString(infoJson.get<picojson::object>(), "boot_id").value_or("");
-            }
-            peer.inventory = parseInventoryJson(inventory.body);
-            peer.revision = peer.inventory.revision;
-        }
-        auto const pollSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - pollStart).count();
-        log::debug("peer_poll_timing", {{"peers", std::to_string(peers.size())}, {"ms", std::to_string(pollSeconds * 1000.0)}});
-        bool changed = false;
-        {
-            std::lock_guard const lock{mu_};
-            pollMax_ = std::max(pollMax_, pollSeconds);
-            if (peers.size() != live_.size())
+            peer.polls = nextPollCount(previous != live_.end() ? &*previous : nullptr, peer, only.empty());
+            // The poll that settles the inventory: the controller may now judge flows the peer does not list.
+            if (peer.polls == 2)
             {
                 changed = true;
             }
-            for (auto& peer : peers)
-            {
-                auto const previous = std::find_if(live_.begin(), live_.end(), [&](auto const& p) { return p.host_id == peer.host_id; });
-                peer.polls = nextPollCount(previous != live_.end() ? &*previous : nullptr, peer);
-                // The poll that settles the inventory: the controller may now judge flows the peer does not list.
-                if (peer.polls == 2)
-                {
-                    changed = true;
-                }
-            }
-            live_ = std::move(peers);
         }
-        if (changed && wake_)
-        {
-            wake_();
-        }
-        auto const step = std::chrono::milliseconds(cfg.peer_poll_interval_ms);
-        auto const deadline = std::chrono::steady_clock::now() + step;
-        while (std::chrono::steady_clock::now() < deadline)
-        {
-            {
-                std::lock_guard const lock{mu_};
-                if (stop_)
-                {
-                    return;
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
+        live_ = std::move(peers);
+    }
+    if (changed && wake_)
+    {
+        wake_();
     }
 }
+
 double PeerManager::takePollSeconds()
 {
     std::lock_guard const lock{mu_};

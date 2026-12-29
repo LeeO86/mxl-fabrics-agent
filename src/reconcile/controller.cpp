@@ -202,7 +202,11 @@ Controller::Controller(std::shared_ptr<ConfigStore> store)
     : store_(std::move(store))
     , bootId_(uuidV4().str())
     , engine_(store_->get())
-    , scanner_(store_->get().mxl_root, store_->get().host_id, store_->get().scan_interval_ms, [this] { cv_.notify_all(); })
+    , scanner_(store_->get().mxl_root, store_->get().host_id, store_->get().scan_interval_ms,
+          [this] {
+              peers_.announce();
+              cv_.notify_all();
+          })
     , peers_(store_->get(), [this] { cv_.notify_all(); })
     , observer_(store_->get(), identityFrom(store_->get()), [this] { cv_.notify_all(); })
 {
@@ -1480,6 +1484,7 @@ void Controller::renderMetrics()
     metrics_.setGauge("tai_offset_seconds", tai_);
     setDemandGauges(metrics_, demand_.entries);
     auto const rows = engine_.status();
+    metrics_.setGauge("replications_failing", static_cast<double>(std::count_if(rows.begin(), rows.end(), [](auto const& row) { return row.failing; })));
     setReplicationGauges(metrics_, rows, cfg.metrics_per_flow, replicationPairsSeen_);
     for (auto const& row : rows)
     {
@@ -1936,8 +1941,19 @@ HttpResponse Controller::handle(HttpRequest const& request)
         }
         return json(200, picojson::value(arr).serialize());
     }
+    if (request.method == "POST" && request.path == "/api/v1/inventory/changed")
+    {
+        // A peer after a change of its flows: its inventory is read now, not on the next regular poll.
+        auto const body = json::parse(request.body);
+        auto const host = body.is<picojson::object>() ? json::asString(body.get<picojson::object>(), "host_id").value_or("") : "";
+        return peers_.pollSoon(host) ? json(202, "{\"status\":\"accepted\"}") : json(404, "{\"error\":\"unknown peer\"}");
+    }
     if (request.method == "POST" && request.path == "/api/v1/replications")
     {
+        if (stopping_)
+        {
+            return json(503, "{\"error\":\"stopping\"}");
+        }
         auto const body = json::parse(request.body);
         if (!body.is<picojson::object>())
         {
@@ -2180,7 +2196,7 @@ HttpResponse Controller::testPeer(std::string const& hostId)
     }
     auto dom = engine_.domain(localDir.string(), id);
     std::uint64_t index = 0;
-    if (!dom->commitPattern(id, &index, &error))
+    if (!dom || !dom->commitPattern(id, &index, &error))
     {
         body["ok"] = picojson::value(false);
         body["error"] = picojson::value(error);

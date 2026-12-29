@@ -123,7 +123,7 @@ With eager mode the mirror domain already exists. Grains show up in `/api/v1/rep
 
 ## Kubernetes
 
-`deploy/mxl-fabrics-agent.yaml` is a DaemonSet: `hostNetwork`, `IPC_LOCK`, the MXL root hostPath, and a ConfigMap selected by `HOST_ID` (downward API node name). Set `LOCAL_NODE_CIDRS` in that per-node file to the node's pod CIDR (`kubectl get node <name> -o jsonpath='{.spec.podCIDR}'`) so NMOS Nodes on the pod network of the same machine count as local. RDMA device access reuses the generic device plugin pattern from mxl-decklink, exposing `/dev/infiniband`. `kubectl exec` into the agent and run `ibv_devices` to see the RDMA devices it can use. `deploy/monitoring/` has a ServiceMonitor example. The Grafana dashboard is `deploy/grafana/mxl-fabrics-agent.json`.
+`deploy/mxl-fabrics-agent.yaml` is a DaemonSet: `hostNetwork`, `IPC_LOCK`, the MXL root hostPath, and a ConfigMap selected by `HOST_ID` (downward API node name). Set `LOCAL_NODE_CIDRS` in that per-node file to the node's pod CIDR (`kubectl get node <name> -o jsonpath='{.spec.podCIDR}'`) so NMOS Nodes on the pod network of the same machine count as local. RDMA device access reuses the generic device plugin pattern from mxl-decklink, exposing `/dev/infiniband`. `kubectl exec` into the agent and run `ibv_devices` to see the RDMA devices it can use. `deploy/monitoring/` has a ServiceMonitor and an alert example. The Grafana dashboard is `deploy/grafana/mxl-fabrics-agent.json`.
 
 ## Configuration
 
@@ -186,7 +186,7 @@ State the process writes for itself lives under `STATE_DIR` (default `/config`).
 | Code | When |
 | --- | --- |
 | 0 | The process left `main` without a termination signal. A SIGTERM shutdown is 143 |
-| 75 | A listen port could not be bound (`WEB_PORT`, `NMOS_PORT`, or the WebSocket on `NMOS_PORT+1`), or no fabric provider is usable |
+| 75 | A listen port could not be bound (`WEB_PORT`, `NMOS_PORT`, or the WebSocket on `NMOS_PORT+1`), or no fabric provider is usable. The agent first waits up to 30 s for a port that is in use (log `port_in_use`): during an update the old agent can still hold it |
 | 78 | Invalid configuration, or the MXL scan path is not a directory |
 | 143 | SIGTERM or SIGINT, including when shutdown exceeds `SHUTDOWN_TIMEOUT_S` |
 
@@ -205,6 +205,7 @@ All of these are on `WEB_PORT`. JSON nested deeper than 64 levels is refused.
 | GET | `/` | Admin UI, unless `WEB_ENABLE=false` |
 | GET | `/api/v1/info` | Version, host id, boot id |
 | GET | `/api/v1/inventory` | Local domains and flows, with each flow's `head_index` at the time of the request |
+| POST | `/api/v1/inventory/changed` | A peer (`host_id`) says that its flows changed; its inventory is read at once. 404 for an unknown peer |
 | GET | `/api/v1/mirrors` | Mirror domains: origin, flows (with `health`: stale, rebuilt), demand, readers, age, cleanup state |
 | DELETE | `/api/v1/mirrors/{domain_id}` | Remove a mirror domain; 409 while another process maps it |
 | POST | `/api/v1/mirrors/{domain_id}/{flow_id}/rebuild` | Test hook: rebuild one mirror flow so its readers get `MXL_ERR_FLOW_INVALID`; 403 unless `MIRROR_ADMIN_REBUILD=true` |
@@ -322,7 +323,7 @@ Logs: `mirror_stale` (warn: `domain_id`, `flow_id`, `peer`, `reason`, `last_grai
 
 ### A replication that keeps failing
 
-A replication that failed three times within 60 s (a lost connection, a transfer that does not complete, a setup the source refuses) is `failing` in `/api/v1/replications` until 60 s pass without a failure. The log says so once, and again every 10 minutes while it lasts: `replication_failing` (warn) with `role`, `flow_id`, `failures_60s`, `error` and the files of the flow on both sides. Nothing is restarted differently because of it.
+A replication that failed three times within 60 s (a lost connection, a transfer that does not complete, a setup the source refuses) is `failing` in `/api/v1/replications` until 60 s pass without a failure. The log says so once, and again every 10 minutes while it lasts: `replication_failing` (warn) with `role`, `flow_id`, `failures_60s`, `error` and the files of the flow on both sides. Nothing is restarted differently because of it. The gauge `mxl_fabrics_agent_replications_failing` counts them per agent; `deploy/monitoring/prometheusrule.yaml` is an example alert on it.
 
 - `origin` and `mirror` (`origin_layout`, `mirror_layout` in the API), read from the flow's files: `inode=<data file> ring=<grains> slice=<bytes of a slice> grain_size=<payload bytes in the grain headers> slices=<slices of a whole grain> grain_file=<size of a grain file>`, `a..b` where the grains differ; for an audio flow `inode` and `ring` (samples per channel). The source sends its origin's line with every answer to the destination.
 - `mismatch` (`layout_mismatch`): what does not fit, when something does not, e.g. `an origin grain has 5529600 payload bytes, a mirror grain file holds 2764800`, `an origin grain header says 0 payload bytes, its file holds 5529600` (the source sends such a grain short) or `a mirror grain header says ...` (see below). Empty when the files fit: then the cause is not the size of the flow. The API shows it also while nothing fails.
@@ -335,9 +336,19 @@ MXL Fabrics copies the origin's grain header into the mirror with every grain, a
 
 A mirror flow or mirror domain (or only the flow's files) that somebody else removed while the agent writes into it (a clean-up script) is created again on the next pass: `mirror_flow_vanished` (warn; `domain_id`, `flow_id`, `path`), and `last_rebuild_reason` `vanished` in `/api/v1/mirrors`. Readers that had the old flow open get `MXL_ERR_FLOW_INVALID`, as after any rebuild. Up to 1.7.6 the agent went on writing into the deleted files, and nobody could open the flow until the agent restarted.
 
+### A sender switched off and on
+
+A function that switches a sender off (NMOS `master_enable` false) releases its writer, MXL then deletes the flow, and "on" creates it again with the same id. The source watches the domain directories and tells its peers at once that its flows changed, so with the default intervals:
+
+- About 0.3 s after "off" the mirror's health is `idle` with reason `origin_missing`. Its files stay, with the last grains in them, so that readers can keep it open. After `MIRROR_IDLE_GRACE_S` (300 s) without a reader the mirror flow is removed.
+- About 0.3 s after "on" the mirror gets grains again, in the same file: a reader goes on without opening it again.
+- Other flows, also of the same domain, do not notice.
+
+It takes longer (up to about 4 s) with a peer older than this version, where the kernel has no inotify instance left for the agent (`fs.inotify.max_user_instances`), and while another peer does not answer: the peers are read one after the other.
+
 ### Rebuild rules
 
-An origin writer that restarts does not by itself rebuild the mirror. What counts is what the destination sees of the origin in the source's inventory (polled every `PEER_POLL_INTERVAL_MS`, sooner on its SSE events) while it is away:
+An origin writer that restarts does not by itself rebuild the mirror. What counts is what the destination sees of the origin in the source's inventory (polled every `PEER_POLL_INTERVAL_MS`, and at once when the source says that its flows changed) while it is away:
 
 | The destination sees | Mirror | `mirror_rebuilt` reason when the origin is back |
 | --- | --- | --- |

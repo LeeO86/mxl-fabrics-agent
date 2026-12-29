@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -22,6 +23,13 @@ namespace mfa
 namespace
 {
 namespace fs = std::filesystem;
+
+// After a change in a domain directory: this many scans in short steps. A new flow counts as live only after its
+// writer's first grain.
+constexpr int kQuickScans = 4;
+constexpr std::chrono::milliseconds kQuickScanStep{250};
+// Changes are read this often, so that a burst of them gives one scan.
+constexpr std::chrono::milliseconds kEventStep{50};
 
 std::string readFile(fs::path const& path)
 {
@@ -206,6 +214,28 @@ void DomainScanner::stop()
     running_ = false;
 }
 
+bool DomainScanner::watchDomains(int fd, std::set<int>& watched) const
+{
+    std::set<int> now;
+    bool added = false;
+    for (auto const& domain : snapshot().domains)
+    {
+        if (domain.mirror)
+        {
+            continue;
+        }
+        // The same directory gives the same number again.
+        int const wd = ::inotify_add_watch(fd, domain.path.c_str(), IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM);
+        if (wd >= 0)
+        {
+            now.insert(wd);
+            added = added || watched.count(wd) == 0;
+        }
+    }
+    watched = std::move(now);
+    return added;
+}
+
 void DomainScanner::loop()
 {
     int fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -213,6 +243,8 @@ void DomainScanner::loop()
     {
         ::inotify_add_watch(fd, root_.c_str(), IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM | IN_CLOSE_WRITE | IN_ATTRIB);
     }
+    std::set<int> watched;
+    int quickScans = 0;
     while (!stop_.load())
     {
         auto const scanStart = std::chrono::steady_clock::now();
@@ -246,19 +278,34 @@ void DomainScanner::loop()
             log::debug("inventory_changed", {{"revision", std::to_string(snapshot().revision)}});
             wake_();
         }
-        auto const deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(intervalMs_);
+        if (fd >= 0 && watchDomains(fd, watched))
+        {
+            quickScans = kQuickScans;
+        }
+        auto wait = std::chrono::milliseconds(intervalMs_);
+        if (quickScans > 0)
+        {
+            --quickScans;
+            wait = std::min(wait, kQuickScanStep);
+        }
+        auto const deadline = std::chrono::steady_clock::now() + wait;
         while (!stop_.load() && std::chrono::steady_clock::now() < deadline)
         {
+            std::this_thread::sleep_for(kEventStep);
             if (fd >= 0)
             {
                 char buf[4096];
-                auto const n = ::read(fd, buf, sizeof(buf));
-                if (n > 0)
+                bool touched = false;
+                while (::read(fd, buf, sizeof(buf)) > 0)
                 {
+                    touched = true;
+                }
+                if (touched)
+                {
+                    quickScans = kQuickScans;
                     break;
                 }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
     if (fd >= 0)

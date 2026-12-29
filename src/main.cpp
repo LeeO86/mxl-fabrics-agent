@@ -10,12 +10,15 @@
 #include "version.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <csignal>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <thread>
+#include <vector>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -33,6 +36,27 @@ void onSignal(int)
 void onAlarm(int)
 {
     std::_Exit(143);
+}
+
+// After a restart or an update the old process can hold a port for some seconds: tries `take` until `deadline`.
+// False when the time is over, or SIGTERM came.
+bool waitForPort(int port, std::chrono::steady_clock::time_point deadline, std::function<bool()> const& take)
+{
+    bool logged = false;
+    while (!take())
+    {
+        if (gStop || std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        if (!logged)
+        {
+            mfa::log::warn("port_in_use", {{"port", std::to_string(port)}, {"detail", "waiting up to 30 s for it"}});
+            logged = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    return true;
 }
 } // namespace
 
@@ -105,12 +129,16 @@ int main(int argc, char** argv)
         {
             mfa::log::warn("tai_offset_zero", {{"detail", "CLOCK_TAI offset is 0; grain indices will not match a disciplined facility"}});
         }
-        auto scratch = std::filesystem::temp_directory_path() / "mfa-probe";
-        std::filesystem::create_directories(scratch);
+        // A directory of its own: with a shared name, one of two agents that start together removed it under the other.
+        auto scratch = (std::filesystem::temp_directory_path() / "mfa-probe.XXXXXX").string();
+        if (::mkdtemp(scratch.data()) == nullptr)
+        {
+            throw std::filesystem::filesystem_error("cannot create", scratch, std::error_code(errno, std::generic_category()));
+        }
         mfa::ProviderProbe probe;
         for (int attempt = 0; attempt < 5; ++attempt)
         {
-            probe = mfa::probeFabrics(scratch.string());
+            probe = mfa::probeFabrics(scratch);
             if (probe.ok)
             {
                 break;
@@ -163,14 +191,33 @@ int main(int argc, char** argv)
         mfa::HttpServer server;
         server.setHandler([&](mfa::HttpRequest const& request) { return controller.handle(request); });
         server.setSseHandler([&](mfa::SseEmit const& emit) { controller.stream(emit); });
-        if (!server.start(cfg.web_port))
+        std::signal(SIGINT, onSignal);
+        std::signal(SIGTERM, onSignal);
+        auto const portDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        if (!waitForPort(cfg.web_port, portDeadline, [&] { return server.start(cfg.web_port); }))
         {
+            if (gStop)
+            {
+                return 143;
+            }
             mfa::log::error("http_bind_failed", {{"port", std::to_string(cfg.web_port)}});
             return 75;
         }
+        // The node takes its two ports itself and fails when one is in use. /livez already answers meanwhile.
+        for (int const port : cfg.nmos_enable ? std::vector<int>{cfg.nmos_port, cfg.nmos_port + 1} : std::vector<int>{})
+        {
+            if (!waitForPort(port, portDeadline, [port] { return mfa::portFree(port); }))
+            {
+                server.stop();
+                if (gStop)
+                {
+                    return 143;
+                }
+                mfa::log::error("nmos_bind_failed", {{"port", std::to_string(port)}});
+                return 75;
+            }
+        }
         controller.start();
-        std::signal(SIGINT, onSignal);
-        std::signal(SIGTERM, onSignal);
         std::signal(SIGALRM, onAlarm);
         while (!gStop)
         {

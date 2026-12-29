@@ -164,8 +164,10 @@ LICENSE              MIT
 - A flow is **active** if its writer lock is held (use the MXL API for this
   where available; otherwise the advisory `flock` convention MXL uses for stale
   flow detection). Inactive flows are listed but never replicated.
-- inotify on `MXL_ROOT` and each domain directory triggers re-scans; a full
-  re-scan also runs every `SCAN_INTERVAL_MS` (default 2000).
+- inotify on `MXL_ROOT` and each domain directory (not the mirrors) triggers a
+  re-scan and three more in steps of 250 ms, because a new flow is live only
+  after its first grain. A full re-scan also runs every `SCAN_INTERVAL_MS`
+  (default 2000).
 
 ### 5.2 Classification
 
@@ -422,7 +424,7 @@ Per destination mirror flow, on every reconciliation tick:
 **Rebuild rules.** Whether an origin restart rebuilds a mirror (new files, new
 inode) or keeps it (grains go on in the same file) is decided by what the
 destination sees of the origin in the source's inventory (polled every
-`PEER_POLL_INTERVAL_MS`, sooner on its SSE events), not by the restart itself:
+`PEER_POLL_INTERVAL_MS`, and at once after `POST /inventory/changed`), not by the restart itself:
 
 | What the destination sees | Mirror | Rebuild reason when it comes back |
 | --- | --- | --- |
@@ -535,6 +537,7 @@ posture as the siblings: protected networks only).
 | --- | --- | --- |
 | GET | `/info` | `host_id`, version, MXL/libfabric versions, providers available |
 | GET | `/inventory` | local domains and flows (§5.3), monotonically increasing `revision`; each flow's `head_index` when the request is answered (not part of `revision`) |
+| POST | `/inventory/changed` | a peer (`{"host_id":"..."}`) says that its inventory changed: 202, it is read at once; 404 for an unknown peer |
 | GET | `/events` | SSE stream: `inventory`, `replication`, `peer`, `mirror` (stale, recovered, rebuilt; §7.5) events |
 | POST | `/replications` | destination asks source to add a target: `{flow_id, domain_id, dest_host_id, target_info}` → `201 {replication_id}` |
 | DELETE | `/replications/{id}/targets/{dest_host_id}` | destination releases its target |
@@ -551,7 +554,10 @@ posture as the siblings: protected networks only).
 | POST | `/config/import` | replace the file layer with that document. Environment still wins |
 
 Inventory exchange: each agent polls peers' `/inventory` every
-`PEER_POLL_INTERVAL_MS` (default 2000) and additionally reacts to `/events`.
+`PEER_POLL_INTERVAL_MS` (default 2000). An agent whose inventory changed tells
+the peers that are up with `POST /inventory/changed`; they read it at once. Such
+a read does not count for "settled" below. An older agent answers 404 and reads
+it on its next poll.
 `/inventory` answers 503 until the agent's first scan (since 1.7.1; before, an
 empty inventory with `revision` 0). A peer's inventory is *settled* once the
 peer has been up for one full poll (read on two polls in a row with the same
@@ -900,6 +906,7 @@ Tabs:
 | `setup_seconds` | histogram | phase (target_setup, handshake, first_grain) (not implemented yet) |
 | `nmos_registry_up` | gauge | — |
 | `nmos_registered` | gauge | —; 1 while the node is registered and the registry answers |
+| `replications_failing` | gauge | —; replications with three or more failures in the last 60 s (`failing` in `/replications`) |
 | `nmos_poll_errors_total` | counter | — (not implemented yet) |
 | `tai_offset_seconds` | gauge | — |
 | `completion_queue_depth` | gauge | flow_id, peer (peer since 1.7.6) |
@@ -963,7 +970,7 @@ since 1.7.1).
 | Code | Meaning |
 | --- | --- |
 | 0 | the process returned from `main` without a termination signal |
-| 75 | a listen port could not be bound, or no fabric provider is usable (`EX_TEMPFAIL`) |
+| 75 | a listen port could not be bound within 30 s, or no fabric provider is usable (`EX_TEMPFAIL`) |
 | 78 | invalid configuration, or the MXL scan path is missing (`EX_CONFIG`) |
 | 143 | SIGTERM or SIGINT completed, or `SHUTDOWN_TIMEOUT_S` elapsed |
 
@@ -1031,7 +1038,7 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   stopped → the source logs a few lines, not one per pass → destination back →
   replication resumes.
 - `tests/integration/shutdown.sh`: start, `/readyz` after registration, SIGTERM,
-  exit 143, the registry records DELETE, and only this agent's mirror directory
+  a request for a flow meanwhile gets 503, exit 143, the registry records DELETE, and only this agent's mirror directory
   is removed.
 - `tests/integration/invalid_grains.sh`: an origin with three of four grains
   committed invalid, then one whose grains are committed in two parts → the
@@ -1048,6 +1055,15 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   more payload than the grain files hold → the source refuses the flow, the
   destination stays up, logs `replication_failing` with both layouts and shows
   `failing` and `layout_mismatch` in `/api/v1/replications`.
+- `tests/integration/sender_off_on.sh`: a sender is switched off (its flow goes)
+  and on again after 0, 1 and 5 s → `idle origin_missing` and the first grain
+  after "on" within 1.5 s, the same mirror file, no sample lost in another flow
+  of the domain.
+- `tests/integration/source_reopen.sh`: the origin's writer starts over and the
+  destination does not notice → the source opens the flow again by itself, once,
+  and the mirror gets the full rate.
+- `tests/integration/port_wait.sh`: a port in use for 6 s → the agent waits and
+  starts; for good → 75 after 30 s; SIGTERM during the wait → 143.
 - `tests/integration/start_errors.sh`: wrong values exit 78 and name the
   setting; empty values and every yes/no form start.
 - `tests/integration/liveness.sh`: no peer and no registry → `/livez` 200 → a

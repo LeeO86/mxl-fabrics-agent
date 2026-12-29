@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -41,6 +42,9 @@ public:
 
 private:
     void loop();
+    // Watches the directory of every domain that is not a mirror: a sender that goes or comes changes it. True when
+    // one is new, what changed before its watch was set is then not seen yet.
+    bool watchDomains(int fd, std::set<int>& watched) const;
 
     std::string root_;
     std::string host_;

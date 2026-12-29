@@ -85,11 +85,15 @@ jobs:
           tests/integration/rebuild.sh
           tests/integration/accept_fail.sh
           tests/integration/recreate_shared.sh
+          tests/integration/source_reopen.sh
           tests/integration/invalid_grains.sh
           tests/integration/mirror_vanished.sh
           tests/integration/oversized_grains.sh
           tests/integration/short_headers.sh
           tests/integration/start_errors.sh
           tests/integration/liveness.sh
+          tests/integration/port_wait.sh
+          # A shared runner is slower than a lab host: more time than the default 1.5 s.
+          MAX_ON_MS=3000 MAX_OFF_MS=3000 tests/integration/sender_off_on.sh
           # The mirror reader check reads /proc/<pid>/maps of every process: root on the runner.
           sudo env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" FI_PROVIDER=tcp REQUIRE_READER_CHECK=1 tests/integration/flow_cleanup.sh

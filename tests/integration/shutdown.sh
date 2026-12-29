@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Start one agent, wait until it is registered, then SIGTERM.
+# Meanwhile another agent asks for a flow: 503, and no lane is opened any more (1.8.0 opened one, and could crash).
 # The process must exit 143, DELETE its NMOS node, and remove only its own mirrors.
 set -u -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-$ROOT/build/mxl-fabrics-agent}"
+WRITER="${WRITER:-$ROOT/build/mxl-pattern-writer}"
 if [[ ! -x "$BIN" && -x /tmp/mfa-agent/mxl-fabrics-agent ]]; then
   BIN=/tmp/mfa-agent/mxl-fabrics-agent
 fi
@@ -116,15 +118,37 @@ assert "NMOS_SEED" in doc
 assert "passphrase" not in json.dumps(doc).lower()
 PY
 
+FLOW="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+"$WRITER" audio "$MXL/local-domain" cccccccc-cccc-4ccc-8ccc-cccccccccccc "$FLOW" 60 1000 48 >"$BASE/writer.log" 2>&1 &
+PIDS+=($!)
+for ((i = 0; i < 25; i++)); do curl -sf --max-time 1 http://127.0.0.1:18195/api/v1/inventory | grep -q "$FLOW" && break; sleep 0.2; done
+(( i < 25 )) || fail "the local flow is not in the inventory"
+
 # Drop the agent from the trap list so we can observe its exit status.
-PIDS=("${PIDS[0]}")
+PIDS=("${PIDS[0]}" "${PIDS[2]}")
 kill -TERM "$AGENT"
-set +e
+python3 - "$FLOW" >"$BASE/asked" <<'PY'
+import http.client, json, sys, time
+body = json.dumps({"domain_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "flow_id": sys.argv[1], "dest_host_id": "node-z", "target_info": "{}"})
+last = None
+end = time.monotonic() + 10
+while time.monotonic() < end:
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", 18195, timeout=2)
+        c.request("POST", "/api/v1/replications", body)
+        last = c.getresponse().status
+    except (OSError, http.client.HTTPException):
+        break
+print("last answer", last)
+PY
 wait "$AGENT"
 code=$?
-set -e
 [[ "$code" == 143 ]] || { tail -n 40 "$BASE/agent.log"; fail "exit code $code, expected 143"; }
 say "exit 143"
+grep -q 'last answer 503$' "$BASE/asked" || fail "a request for a flow during the stop: $(cat "$BASE/asked"), expected 503"
+late=$(sed -n '/"nmos_node_delete"/,$p' "$BASE/agent.log" | grep -c '"fabric_endpoint"')
+[[ "$late" == 0 ]] || fail "$late lanes opened during the stop"
+say "a request for a flow during the stop: 503"
 
 [[ ! -e "$MXL/mirror-$DOMAIN" ]] || fail "own mirror directory was not removed"
 [[ -d "$MXL/mirror-$FOREIGN" ]] || fail "foreign mirror was removed"
@@ -138,6 +162,8 @@ say "node deleted and own mirror removed"
 
 kill -TERM "${PIDS[0]}" 2>/dev/null || true
 wait "${PIDS[0]}" 2>/dev/null || true
+kill -TERM "${PIDS[1]}" 2>/dev/null || true
+wait 2>/dev/null || true
 PIDS=()
 trap - EXIT
 say "ok"
