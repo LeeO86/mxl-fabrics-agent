@@ -210,7 +210,7 @@ All of these are on `WEB_PORT`. A connection that sends nothing for 10 s is clos
 | DELETE | `/api/v1/mirrors/{domain_id}` | Remove a mirror domain; 409 while another process maps it |
 | POST | `/api/v1/mirrors/{domain_id}/{flow_id}/rebuild` | Test hook: rebuild one mirror flow so its readers get `MXL_ERR_FLOW_INVALID`; 403 unless `MIRROR_ADMIN_REBUILD=true` |
 | GET | `/api/v1/demand` | Local IS-05 demand |
-| GET | `/api/v1/replications` | Active replications: state, `grains`, `head_index`, `lag_grains` (transfer batches for continuous flows), `lag_ms` (samples ÷ sample rate, or grains × grain period), `origin_gaps`, errors, `failing` and, when known, `origin_layout`, `mirror_layout`, `layout_mismatch`, `last_transfer` (see "A replication that keeps failing") |
+| GET | `/api/v1/replications` | Active replications: state, `grains`, `head_index`, `lag_grains` (transfer batches for continuous flows), `lag_ms` (samples ÷ sample rate, or grains × grain period), `origin_gaps`, at the source `skipped` (grains or samples lost because this destination was too slow) and `local_fabric_addr`, errors, `failing` and, when known, `origin_layout`, `mirror_layout`, `layout_mismatch`, `last_transfer` (see "A replication that keeps failing") |
 | POST | `/api/v1/replications` | Peer asks this host to send a flow |
 | DELETE | `/api/v1/replications/{id}/targets/{dest}` | Peer releases a target |
 | GET | `/api/v1/peers` | Peer status: control plane `up`, fabric `link_up`, `link_error`, `fabric_interface` |

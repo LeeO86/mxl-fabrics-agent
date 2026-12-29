@@ -107,9 +107,9 @@ done
 say "agents up"
 FROZEN=${PIDS[2]}
 
-"$WRITER" video "$A/origin" "$DOMAIN_ID" "$FLOW_ID" 60 1000 >"$BASE/writer.log" 2>&1 &
+"$WRITER" video "$A/origin" "$DOMAIN_ID" "$FLOW_ID" 90 1000 >"$BASE/writer.log" 2>&1 &
 PIDS+=($!)
-"$WRITER" audio "$A/origin" "$DOMAIN_ID" "$AUDIO_ID" 60 1000 48 >"$BASE/writer-audio.log" 2>&1 &
+"$WRITER" audio "$A/origin" "$DOMAIN_ID" "$AUDIO_ID" 90 1000 48 >"$BASE/writer-audio.log" 2>&1 &
 PIDS+=($!)
 sleep 1
 receive() { # <control path> <flow>
@@ -129,6 +129,7 @@ for m in "$MB" "$MC"; do
 done
 say "both destinations get both flows"
 
+metric() { curl -sf --max-time 2 http://127.0.0.1:18191/metrics | awk -v m="mxl_fabrics_agent_$1" 'index($1, m) == 1 {n += $NF} END {print n + 0}'; }
 late() { curl -sf --max-time 2 http://127.0.0.1:18193/metrics | awk '/^mxl_fabrics_agent_replication_late_deliveries_total/ {n += $NF} END {print n + 0}'; }
 "$WRITER" rate "$MC" "$FLOW_ID" 12 0 >"$BASE/video" 2>&1 &
 V=$!
@@ -149,6 +150,13 @@ for ((i = 0; i < 20; i++)); do rate=$("$WRITER" rate "$MB" "$FLOW_ID" 1 45) && b
 (( i < 20 )) || { show; fail "the frozen destination does not come back: $rate"; }
 samples=$("$WRITER" samples "$MB" "$AUDIO_ID" 2 45000) || { show; fail "the frozen destination does not come back: $samples"; }
 say "the frozen one goes on: $rate, $samples"
+for id in "$FLOW_ID" "$AUDIO_ID"; do
+  frozen=$(metric "replication_skipped_total{flow_id=\"$id\",peer=\"node-b\"")
+  other=$(metric "replication_skipped_total{flow_id=\"$id\",peer=\"node-c\"")
+  (( frozen > 0 && other == 0 )) || { show; fail "replication_skipped_total of $id: $frozen for the frozen one, $other for the other"; }
+done
+missing=$(metric input_missing_samples_total)
+(( missing == 0 )) || { show; fail "the frozen destination counts as $missing samples missing at the input"; }
 
 # Slow, not frozen: 60 ms stopped, 60 ms running. The other one's deliveries must not be late because of it.
 before=$(late)
@@ -156,4 +164,15 @@ for ((i = 0; i < 40; i++)); do kill -STOP "$FROZEN"; sleep 0.06; kill -CONT "$FR
 late=$(( $(late) - before ))
 say "one slow (40 stops of 60 ms), the other: $late late deliveries"
 (( late <= 10 )) || { show; fail "a slow destination delays the other one"; }
+
+# Both destinations die: their series stay apart.
+kill -KILL "${PIDS[2]}" "${PIDS[3]}"
+sleep 4
+curl -sf --max-time 2 http://127.0.0.1:18191/metrics | grep -v '^#' | sed 's/ [^ ]*$//' | sort >"$BASE/series"
+grep -q 'replication_state{.*node-c' "$BASE/series" || { show; fail "no series of the dead destination"; }
+twice=$(uniq -d "$BASE/series" | head -n 3)
+[[ -z "$twice" ]] || fail "series twice in /metrics: $twice"
+! grep 'peer=""' "$BASE/series" || fail "series without the name of the destination"
+curl -sf --max-time 2 http://127.0.0.1:18191/api/v1/replications | grep -q '"local_fabric_addr":"127.0.0.1"' || fail "no source address in /api/v1/replications"
+say "both destinations killed: no series twice"
 say "passed"

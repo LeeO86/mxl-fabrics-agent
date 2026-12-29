@@ -891,7 +891,8 @@ Tabs:
 | `replication_errors_total` | counter | flow_id, peer, role (no `kind`: errors are counted, not classified) |
 | `replication_restarts_total` | counter | flow_id, peer |
 | `replication_origin_gaps_total` | counter | flow_id, peer; source: origin indexes never written, passed over (since 1.3.1) |
-| `input_missing_samples_total` | counter | input (flow id); source: audio samples the origin overwrote before the agent read them |
+| `replication_skipped_total` | counter | flow_id, peer; source: grains or samples the origin overwrote while the agent waited for this destination (for video also when the agent itself was late) |
+| `input_missing_samples_total` | counter | input (flow id); source: audio samples the origin overwrote before the agent read them, once for all destinations; not what a slow destination missed |
 | `replication_lag_grains` | gauge | flow_id, peer; transfer batches for continuous flows |
 | `replication_lag_ms` | gauge | flow_id, peer; the lag in milliseconds at the flow's rate |
 | `grain_transfer_seconds` | histogram | provider; source grains, transfer to completion |
@@ -1071,7 +1072,8 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
 - `tests/integration/frozen_destination.sh`: two destinations over the same source
   address, one frozen for 7 s → the other one loses no grain and no sample, the
   frozen one comes back; then one stopped 40 times for 60 ms → no late deliveries
-  at the other one.
+  at the other one, the losses are in `replication_skipped_total` of the
+  frozen one only; both killed → no series twice.
 - `tests/integration/port_wait.sh`: a port in use for 6 s → the agent waits and
   starts; for good → 75 after 30 s; SIGTERM during the wait → 143.
 - `tests/integration/idle_connections.sh`: 1200 connections that send nothing,

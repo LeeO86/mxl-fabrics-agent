@@ -51,6 +51,8 @@ struct FabricRow
     std::uint64_t behind = 0; // destination: grains from head to the flow's current TAI index (0 before the first grain)
     double behind_ms = 0;     // destination: the same distance in milliseconds (indexes at the flow's rate)
     std::uint64_t gaps = 0;   // source: origin indexes passed over because the writer never wrote them
+    std::uint64_t skipped = 0; // source: grains or samples the origin overwrote while the destination was waited for
+    std::string local_addr;   // source: the address the destination is reached from
     std::string last_error;
     int cq_depth = 0;
     bool fallback = false;
