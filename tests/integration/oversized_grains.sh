@@ -150,6 +150,8 @@ done
 # The destination starts the replication anew when the source's agent is back: three failures again.
 for ((i = 0; i < 75; i++)); do reps_b | grep -q '"failing":true' && break; sleep 0.2; done
 reps_b | grep -q '"failing":true' || { show; fail "/api/v1/replications does not say failing"; }
+for ((i = 0; i < 10; i++)); do curl -sf http://127.0.0.1:18192/metrics | grep -q '^mxl_fabrics_agent_replications_failing 1' && break; sleep 0.2; done
+(( i < 10 )) || { show; fail "the gauge replications_failing is not 1"; }
 reps_b | grep -q '"layout_mismatch":"an origin grain header says' || { show; fail "/api/v1/replications has no layout_mismatch"; }
 sleep 5
 kill -0 "$PID_B" 2>/dev/null || { show; fail "the destination's agent crashed"; }
