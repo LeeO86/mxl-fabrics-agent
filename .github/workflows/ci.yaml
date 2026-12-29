@@ -85,6 +85,7 @@ jobs:
           tests/integration/rebuild.sh
           tests/integration/accept_fail.sh
           tests/integration/recreate_shared.sh
+          tests/integration/source_reopen.sh
           tests/integration/invalid_grains.sh
           tests/integration/mirror_vanished.sh
           tests/integration/oversized_grains.sh
