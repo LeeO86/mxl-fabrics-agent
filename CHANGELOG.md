@@ -13,6 +13,8 @@ Changes to know before the update:
 - The agent waits up to 30 s for `WEB_PORT`, `NMOS_PORT` and `NMOS_PORT+1` when one is in use, then exits 75 as before. Before, it exited 75 at once.
 - A flow that goes or comes at the origin is seen by the other agents in about 0.3 s, before in up to 4 s. A short gap that was not seen before is now seen: a function that deletes its whole domain on a restart always loses its mirror when no process reads it (before only when a poll fell into the gap). Both agents need this version, with an older one it works as before.
 
+- Connections to `WEB_PORT` that send nothing, or do not read their answer, for 10 s are closed. With 256 connections waiting for their request, a new one closes the oldest. Before, each held one thread and one file descriptor for as long as it stayed open, and enough of them left `/livez` without an answer.
+
 Added:
 
 - A sender switched off and on again at the origin (the flow goes and comes back with the same id): the mirror says `idle`, `origin_missing` and gets grains again in the same file soon after "on". New: `POST /api/v1/inventory/changed` between the agents. See the README, "A sender switched off and on".

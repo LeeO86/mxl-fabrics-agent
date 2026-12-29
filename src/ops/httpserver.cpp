@@ -9,7 +9,10 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -47,10 +50,40 @@ std::string statusText(int status)
         default: return "OK";
     }
 }
+
+// The connections whose request has not arrived yet, the oldest first. Each has a thread and a file descriptor, so
+// that many of them that send nothing would leave none for the flows and the health checks.
+class WaitingConnections
+{
+public:
+    void add(int fd)
+    {
+        std::lock_guard const lock{mu_};
+        if (fds_.size() >= kMax)
+        {
+            // Its thread wakes up from recv and closes it.
+            ::shutdown(fds_.front(), SHUT_RDWR);
+            fds_.pop_front();
+        }
+        fds_.push_back(fd);
+    }
+    // Before the descriptor is closed: afterwards its number can belong to another file.
+    void remove(int fd)
+    {
+        std::lock_guard const lock{mu_};
+        fds_.remove(fd);
+    }
+
+private:
+    static constexpr std::size_t kMax = 256;
+    std::mutex mu_;
+    std::list<int> fds_;
+};
 } // namespace
 
 struct HttpServer::Impl
 {
+    WaitingConnections waiting;
     HttpHandler handler;
     SseHandler sse;
     int listen = -1;
@@ -98,8 +131,15 @@ struct HttpServer::Impl
             int fd = ::accept(listen, nullptr, nullptr);
             if (fd < 0)
             {
+                // Out of file descriptors or the like: do not spin.
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 continue;
             }
+            // A client that sends nothing, or does not read its answer, for 10 s is dropped.
+            timeval const limit{10, 0};
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+            waiting.add(fd);
             std::thread(&Impl::serve, this, fd).detach();
         }
     }
@@ -113,12 +153,14 @@ struct HttpServer::Impl
             auto const n = ::recv(fd, buf, sizeof(buf), 0);
             if (n <= 0)
             {
+                waiting.remove(fd);
                 ::close(fd);
                 return;
             }
             raw.append(buf, buf + n);
             if (raw.size() > 2 * 1024 * 1024)
             {
+                waiting.remove(fd);
                 ::close(fd);
                 return;
             }
@@ -183,6 +225,7 @@ struct HttpServer::Impl
             }
             body.append(buf, buf + n);
         }
+        waiting.remove(fd);
         if (body.size() > contentLength)
         {
             body.resize(contentLength);

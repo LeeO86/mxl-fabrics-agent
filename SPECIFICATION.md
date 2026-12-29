@@ -829,6 +829,10 @@ The same list SHOULD be added to the mxl-st2110-gateway spec.
 
 ### 12.1 HTTP endpoints on `WEB_PORT`
 
+A connection that sends nothing (or does not read its answer) for 10 s is
+closed. At most 256 connections wait for their request; a further one closes the
+oldest, so that `/livez` always gets an answer.
+
 - `/livez` is 200 while the process is up and every fabric thread moves. It is
   503 (`{"status":"stalled","reason":"..."}`, log `lane_stalled`) when a thread
   has not moved for 10 s; the reason names the flow and the task. A missing
@@ -1064,6 +1068,9 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   and the mirror gets the full rate.
 - `tests/integration/port_wait.sh`: a port in use for 6 s → the agent waits and
   starts; for good → 75 after 30 s; SIGTERM during the wait → 143.
+- `tests/integration/idle_connections.sh`: 1200 connections that send nothing,
+  with a limit of 1024 file descriptors → `/livez` answers all the time and the
+  agent closes them after 10 s.
 - `tests/integration/start_errors.sh`: wrong values exit 78 and name the
   setting; empty values and every yes/no form start.
 - `tests/integration/liveness.sh`: no peer and no registry → `/livez` 200 → a
