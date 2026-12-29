@@ -3,12 +3,13 @@
 #include "fabric/qpcontrol.hpp"
 #include "fabric/qpsettings.hpp"
 #include "replication/policy.hpp"
+#include "util/heartbeat.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
 #include "util/threading.hpp"
-
 #include "util/uuid.hpp"
+
 #include <algorithm>
 
 #include <mxl/fabrics.h>
@@ -1369,6 +1370,8 @@ private:
         auto const status = mxlFlowReaderGetSamplesNonBlocking(slot.reader, slot.sampleHead + count, count, &payload);
         if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
         {
+            // The origin's ring has already written over them: they are not in the mirror.
+            stats_.missingSamples += runtime.headIndex - slot.sampleHead;
             slot.sampleHead = runtime.headIndex;
             return;
         }
@@ -1715,6 +1718,7 @@ struct FabricDomain::Impl
     void loop()
     {
         applyThreadScheduling(rt, cpus);
+        auto const heartbeat = Heartbeats::all().add("flow " + flowId);
         auto lastPass = std::chrono::steady_clock::now();
         auto lastLog = std::chrono::steady_clock::time_point{};
         std::uint64_t unlogged = 0;
@@ -1736,6 +1740,7 @@ struct FabricDomain::Impl
             std::chrono::steady_clock::duration slowestTook{};
             for (auto& task : batch)
             {
+                heartbeat->beat(task.name);
                 auto const start = std::chrono::steady_clock::now();
                 try
                 {
@@ -1752,6 +1757,7 @@ struct FabricDomain::Impl
                     slowest = task.name;
                 }
             }
+            heartbeat->beat("pass");
             if (!stop)
             {
                 bool const active = session.active();
@@ -1780,7 +1786,9 @@ struct FabricDomain::Impl
                 }
             }
         }
+        heartbeat->beat("close");
         session.shutdown();
+        Heartbeats::all().remove(heartbeat);
     }
 
     void noteStall(char const* task, std::chrono::steady_clock::duration gap, std::chrono::steady_clock::duration took,

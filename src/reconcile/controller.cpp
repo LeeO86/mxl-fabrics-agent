@@ -5,6 +5,7 @@
 #include "mirror/lifecycle.hpp"
 #include "ops/rowgauges.hpp"
 #include "replication/policy.hpp"
+#include "util/heartbeat.hpp"
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
@@ -24,8 +25,8 @@
 #include <fstream>
 #include <set>
 #include <sstream>
-
 #include <utility>
+
 namespace mfa
 {
 std::map<std::string, std::string> loadConfigFileText(std::string const& text);
@@ -41,6 +42,9 @@ namespace mfa
 namespace
 {
 namespace fs = std::filesystem;
+
+// /livez answers 503 when a lane's thread has not moved for this long.
+constexpr std::chrono::milliseconds kLaneStallLimit{10000};
 
 std::string readText(fs::path const& path)
 {
@@ -252,6 +256,7 @@ void Controller::stop()
     {
         std::lock_guard const lock{mu_};
         stop_ = true;
+        stopping_ = true;
     }
     cv_.notify_all();
     if (thread_.joinable())
@@ -1584,7 +1589,32 @@ HttpResponse Controller::handle(HttpRequest const& request)
     };
     if (request.method == "GET" && request.path == "/livez")
     {
-        return json(200, "{\"status\":\"live\"}");
+        // A lane's thread (it moves the grains of one flow) that has not moved for 10 s. Never because of a peer,
+        // the registry or a missing input, and not while the agent stops.
+        auto const stalled = stopping_ ? std::string() : Heartbeats::all().stalled(kLaneStallLimit);
+        {
+            std::lock_guard const lock{workLogMu_};
+            if (stalled != laneStallLogged_)
+            {
+                laneStallLogged_ = stalled;
+                if (stalled.empty())
+                {
+                    log::info("lanes_moving_again");
+                }
+                else
+                {
+                    log::error("lane_stalled", {{"threads", stalled}, {"limit_s", std::to_string(kLaneStallLimit.count() / 1000)}});
+                }
+            }
+        }
+        if (stalled.empty())
+        {
+            return json(200, "{\"status\":\"live\"}");
+        }
+        picojson::object root;
+        root["status"] = picojson::value("stalled");
+        root["reason"] = picojson::value("a fabric thread has not moved for 10 s: " + stalled);
+        return json(503, picojson::value(root).serialize());
     }
     if (request.method == "GET" && request.path == "/readyz")
     {
