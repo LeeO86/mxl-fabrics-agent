@@ -34,7 +34,9 @@ Inventory parseInventoryJson(std::string const& body);
 // Polls in a row after this poll: 0 while the peer is down, 1 on the first poll that reads it (again, or
 // after it restarted with another boot id), one more on each further poll. `previous` is the peer's
 // snapshot from the poll before (none for a new peer).
-std::uint32_t nextPollCount(PeerSnapshot const* previous, PeerSnapshot const& now);
+// A poll outside the interval (`regular` false, after a peer said that its inventory changed) does not count, so
+// that two polls in a row are one full interval apart.
+std::uint32_t nextPollCount(PeerSnapshot const* previous, PeerSnapshot const& now, bool regular = true);
 
 // The peer's inventory lists every flow the peer holds: the peer is up, the inventory comes from a
 // finished scan (revision > 0; an agent before its first scan answers revision 0 and no domain) and the
@@ -83,11 +85,17 @@ public:
     std::vector<PeerSnapshot> snapshot() const;
     // Seconds the last poll of all peers took (GET /info and /inventory of each), and the longest since the last call.
     double takePollSeconds();
+    // The inventory of this host changed: tells the peers that are up to read it now (POST /inventory/changed; an
+    // older agent answers 404 and reads it on its next poll).
+    void announce();
+    // A peer told us that its inventory changed: it is read at once. False when the peer is not known.
+    bool pollSoon(std::string const& hostId);
     void start();
     void stop();
 
 private:
     void loop();
+    void poll(Config const& cfg, std::set<std::string> const& only);
     std::vector<PeerSnapshot> mergeUnlocked() const;
 
     Config cfg_;
@@ -96,6 +104,8 @@ private:
     double pollMax_ = 0; // under mu_
     std::vector<PeerSnapshot> discovered_;
     std::vector<PeerSnapshot> live_;
+    bool announce_ = false;
+    std::set<std::string> soon_; // peers to read before the next regular poll
     bool stop_ = false;
     std::thread thread_;
 };

@@ -218,6 +218,10 @@ TEST_CASE("peer inventory: settled after one full poll of the same process with 
     CHECK(peer.polls == 3);
     CHECK(inventorySettled(peer));
 
+    // A poll outside the interval (the peer said that its inventory changed) does not count.
+    CHECK(nextPollCount(&first, peer, false) == 1);
+    CHECK(nextPollCount(nullptr, peer, false) == 0);
+
     // The peer restarted (another boot id): its first inventory may not list its flows yet.
     auto const before = peer;
     peer.boot_id = "boot-2";
