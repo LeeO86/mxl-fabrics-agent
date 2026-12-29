@@ -788,6 +788,11 @@ include/exclude lists apply at runtime.
 | `SHUTDOWN_TIMEOUT_S` | 10 | SIGTERM budget before exit 143 |
 | `AGENT_CONFIG_FILE` | unset | optional JSON file. Saves use `$STATE_DIR/agent.json` when that directory is writable |
 
+An empty value counts as not set, in both layers. Yes/no settings take `true`,
+`1`, `yes`, `on` and `false`, `0`, `no`, `off` in any case; anything else exits
+78 and names the setting. Domain and flow ids are compared as UUIDs, so capital
+letters do not matter; the agent writes them in small letters.
+
 Combined `MIRROR_INCLUDE` / `MIRROR_EXCLUDE` are rejected. There are no secret settings.
 
 Port defaults are chosen so they do not collide with mxl-decklink
@@ -818,7 +823,11 @@ The same list SHOULD be added to the mxl-st2110-gateway spec.
 
 ### 12.1 HTTP endpoints on `WEB_PORT`
 
-- `/livez` is 200 while the process is up.
+- `/livez` is 200 while the process is up and every fabric thread moves. It is
+  503 (`{"status":"stalled","reason":"..."}`, log `lane_stalled`) when a thread
+  has not moved for 10 s; the reason names the flow and the task. A missing
+  peer, origin or registry is not a reason, and it never answers 503 while the
+  agent stops.
 - `/readyz` is 200 when the scanner is running and, if a registry is configured
   (`NMOS_REGISTRY_ADDRESS` set or `NMOS_DNS_SD=true`), the node was registered
   at least once since the start (kept in memory). Before that it is 503 with a
@@ -870,6 +879,7 @@ Tabs:
 | `replication_errors_total` | counter | flow_id, peer, role (no `kind`: errors are counted, not classified) |
 | `replication_restarts_total` | counter | flow_id, peer |
 | `replication_origin_gaps_total` | counter | flow_id, peer; source: origin indexes never written, passed over (since 1.3.1) |
+| `input_missing_samples_total` | counter | input (flow id); source: audio samples the origin overwrote before the agent read them |
 | `replication_lag_grains` | gauge | flow_id, peer; transfer batches for continuous flows |
 | `replication_lag_ms` | gauge | flow_id, peer; the lag in milliseconds at the flow's rate |
 | `grain_transfer_seconds` | histogram | provider; source grains, transfer to completion |
@@ -984,8 +994,10 @@ Same as the siblings:
 
 - GitHub Actions: build, unit tests, integration tests (§15.2, `tcp` provider),
   build and push to GHCR `ghcr.io/leeo86/<repo-name>`.
-- Tags: `vX.Y.Z` → immutable `X.Y.Z`, `X.Y`, `X`, plus a GitHub Release.
-  `main` → moving `nightly-dev`. Every build → `git-<sha7>`.
+- Tags: `vX.Y.Z` → immutable `X.Y.Z`, plus a GitHub Release. No
+  short tags `X.Y` or `X`. A tag builds the image only after all unit and
+  integration tests of its commit passed.
+  `main` → moving `nightly-dev`. Every build without a tag → `git-<sha7>`.
   `latest` is not published. OCI labels include `org.opencontainers.image.source`,
   `.revision`, `.licenses`, and `io.dmf.mxl.revision` (the MXL commit).
   The runtime image runs as uid 1000. Host networking needs `IPC_LOCK` for RDMA,
@@ -1036,6 +1048,11 @@ Single machine, `tcp` provider over loopback, two simulated hosts:
   more payload than the grain files hold → the source refuses the flow, the
   destination stays up, logs `replication_failing` with both layouts and shows
   `failing` and `layout_mismatch` in `/api/v1/replications`.
+- `tests/integration/start_errors.sh`: wrong values exit 78 and name the
+  setting; empty values and every yes/no form start.
+- `tests/integration/liveness.sh`: no peer and no registry → `/livez` 200 → a
+  fabric thread hangs → 503 with the flow id after 10 s → it moves → 200; the
+  samples lost meanwhile are in `input_missing_samples_total`.
 - `tests/integration/readyz.sh`: no registry → `/readyz` 503 with the reason →
   registry up → 200, `nmos_registered` true → registry gone → still 200,
   `nmos_registered` false and the gauge 0 → registry back → true.

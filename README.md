@@ -127,7 +127,7 @@ With eager mode the mirror domain already exists. Grains show up in `/api/v1/rep
 
 ## Configuration
 
-Every setting is an environment variable. An optional JSON file (`AGENT_CONFIG_FILE`) is the file layer. Precedence is environment, then file, then the default. Unknown environment variables are ignored. An invalid value exits 78 with a one-line JSON error. There are no secret settings, so logs and `GET /api/v1/config/export` contain the whole configuration.
+Every setting is an environment variable. An optional JSON file (`AGENT_CONFIG_FILE`) is the file layer. Precedence is environment, then file, then the default. Unknown environment variables are ignored. An invalid value exits 78 with a one-line JSON error. An empty value counts as not set, in the environment and in the file. Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case. Domain and flow ids may have capital or small letters. There are no secret settings, so logs and `GET /api/v1/config/export` contain the whole configuration.
 
 Within one layer, a canonical name wins over its alias. If both are set and differ, the process exits 78. The environment still beats the file when the two layers disagree.
 
@@ -198,7 +198,7 @@ All of these are on `WEB_PORT`. JSON nested deeper than 64 levels is refused.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/livez` | Process is up |
+| GET | `/livez` | 200 while the process is up and the fabric threads move. 503 with a `reason` that names the flow when a fabric thread has not moved for 10 s; a lost peer, origin, or registry never gives 503 |
 | GET | `/readyz` | 200 when the scanner is running and, when a registry is configured, this node was registered at least once since the start; before that 503 with a `reason`. A registry lost later keeps 200 and shows as `"nmos_registered": false` and `mxl_fabrics_agent_nmos_registered` 0. It does not wait for peers or flows |
 | GET | `/metrics` | Prometheus text, prefix `mxl_fabrics_agent_` |
 | GET | `/statusz` | Short JSON status |
@@ -378,3 +378,7 @@ The image runs with a read-only root file system. Writable must be: the MXL root
 How the agent stands against the media function contract, id by id: [docs/contract-conformance.md](docs/contract-conformance.md).
 
 Set `NMOS_HOST_ADDRESS` to the node IP, `NMOS_DNS_SD=false`, and `NMOS_REGISTRY_PORT` to the platform registration port (the query port defaults to that port plus 1). Set `LOCAL_NODE_CIDRS` to the node's pod CIDR. Set `MXL_CLEANUP_ON_EXIT=true` so this node's mirrors disappear on shutdown, or `false` so readers on the node keep their mirror flows across an agent restart. Leave `NMOS_SEED` unset to keep the existing node id, which is UUIDv5 of `HOST_ID`. Setting `NMOS_SEED` changes that id.
+
+## License
+
+MIT (`LICENSE`). The third-party software in the image, with versions, licences and sources, is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), made by `docker/third-party.sh` during the image build. In the image, that list and the licence texts are in `/usr/share/doc/mxl-fabrics-agent/`. The Ubuntu base image also has programs under the GPL (for example bash).

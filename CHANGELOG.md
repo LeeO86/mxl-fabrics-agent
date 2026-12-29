@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+Changes to know before the update:
+
+- `/livez` can answer 503 now: when a fabric thread has not moved for 10 s. The body and the log line `lane_stalled` name the flow. A missing peer, origin or registry never gives 503. With a liveness probe on `/livez`, Kubernetes restarts the agent then.
+- An empty value counts as not set, in the environment and in the config file. Before, `NMOS_ENABLE`, `WEB_ENABLE`, `METRICS_PER_FLOW` and the other yes/no settings were false when empty, and now have their default. An empty number, `MXL_ROOT`, `STATE_DIR` or `NMOS_LABEL` ended the agent with exit 78, and now gives the default. An empty environment variable no longer hides the value in the file.
+- Domain and flow ids are compared as UUIDs, and the agent writes them in small letters. An origin with capital letters in its id gets a mirror directory with small letters. A directory with capital letters from an older version is not used any more; remove it by hand. Update all agents of such a mesh together.
+- The image has no moving tags `X.Y` and `X` any more. Use `X.Y.Z` or the digest. The existing short tags stay on 1.8.0.
+- No value that started before ends with exit 78 now. A step back to 1.8.0 needs nothing, only empty values and `on`/`off` are read the old way again.
+
+Added:
+
+- `mxl_fabrics_agent_input_missing_samples_total{input="<flow id>"}`: audio samples the origin overwrote before the agent read them.
+- Yes/no settings also take `on` and `off`, and every form in any case.
+- `THIRD_PARTY_LICENSES.md`, and the licence texts in the image under `/usr/share/doc/mxl-fabrics-agent/`.
+- The image of a version is only built after all unit and integration tests of that commit passed. The check that a version exists already stops the release when the registry gives no clear answer.
+- Integration tests for wrong and empty settings and for `/livez`.
+
+Changed:
+
+- `mirror_domain_id_mismatch` (a mirror directory with the id of another domain; the agent writes nothing there) is logged once, not on every pass.
+
 ## 1.8.0 (2026-12-28)
 
 Mirrors that were removed or have wrong grain headers are repaired by the agent, and a replication that keeps failing now says why. No setting was added, removed or got a new default. The new fields between agents are optional; an older agent ignores them.
