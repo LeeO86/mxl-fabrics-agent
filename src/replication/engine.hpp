@@ -86,6 +86,7 @@ public:
     std::size_t laneCount() const;
     // The stats of the lanes there are, and the final stats of those that went since the last call.
     LaneStatsSnapshot takeLaneStats();
+    // For the end of the process: no lane is opened any more.
     void releaseAll(bool keepFlows = false);
     bool ensureWriter(std::string const& path, std::string const& flowDef, std::string* error);
     void releaseWriter(std::string const& path, std::string const& flowId);
@@ -143,6 +144,7 @@ private:
     Config cfg_;
     HandshakeTable handshake_;
     std::map<std::string, std::shared_ptr<FabricDomain>> domains_; // by laneKey(path, flow id)
+    bool released_ = false; // releaseAll ran: domain() opens no lane
     std::map<std::string, DestState> dest_;
     std::map<std::string, std::string> linksDown_;
     std::map<std::string, std::uint64_t> sourceRestarts_;

@@ -106,6 +106,10 @@ std::shared_ptr<FabricDomain> ReplicationEngine::domain(std::string const& path,
     auto const laneId = laneKey(path, flowId);
     {
         std::lock_guard const lock{mu_};
+        if (released_)
+        {
+            return nullptr;
+        }
         auto const it = domains_.find(laneId);
         if (it != domains_.end())
         {
@@ -138,6 +142,10 @@ std::shared_ptr<FabricDomain> ReplicationEngine::domain(std::string const& path,
         return created; // not kept: the callers fail and the next call tries again
     }
     std::lock_guard const lock{mu_};
+    if (released_)
+    {
+        return nullptr;
+    }
     laneErrors_.erase(path);
     auto const it = domains_.find(laneId);
     if (it != domains_.end())
@@ -278,6 +286,7 @@ void ReplicationEngine::releaseAll(bool keepFlows)
     std::map<std::string, std::shared_ptr<FabricDomain>> dropped;
     {
         std::lock_guard const lock{mu_};
+        released_ = true;
         dropped.swap(domains_);
     }
     if (keepFlows)
