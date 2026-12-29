@@ -1484,6 +1484,7 @@ void Controller::renderMetrics()
     for (auto const& row : rows)
     {
         if (cfg.metrics_per_flow)
+    metrics_.setGauge("replications_failing", static_cast<double>(std::count_if(rows.begin(), rows.end(), [](auto const& row) { return row.failing; })));
         {
             // The totals live in the replication rows (they start again with a new replication).
             std::map<std::string, std::string> const labels{{"flow_id", row.flow_id}, {"peer", row.peer}, {"role", row.role}};

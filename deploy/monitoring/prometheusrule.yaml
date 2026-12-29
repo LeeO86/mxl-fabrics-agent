@@ -1,0 +1,18 @@
+# Example alert. A replication fails now and then when a function restarts; three failures in 60 s, for more than
+# two minutes, are a problem that does not end by itself. The log line replication_failing has the cause.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: mxl-fabrics-agent
+spec:
+  groups:
+    - name: mxl-fabrics-agent
+      rules:
+        - alert: MxlReplicationFailing
+          expr: mxl_fabrics_agent_replications_failing > 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} MXL replication(s) on {{ $labels.instance }} keep failing"
+            description: "The mirror of the flow gets no or few grains. See failing in GET /api/v1/replications and the log line replication_failing of the agent."
