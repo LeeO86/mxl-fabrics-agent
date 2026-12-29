@@ -134,4 +134,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md image-digest.txt \
-            deploy/mxl-fabrics-agent.yaml deploy/monitoring/servicemonitor.yaml deploy/grafana/mxl-fabrics-agent.json
+            deploy/mxl-fabrics-agent.yaml deploy/monitoring/servicemonitor.yaml deploy/monitoring/prometheusrule.yaml deploy/grafana/mxl-fabrics-agent.json

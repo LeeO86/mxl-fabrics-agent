@@ -30,10 +30,12 @@ LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/ov
 LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/short_headers.sh
 LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/start_errors.sh
 LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/liveness.sh
+LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/port_wait.sh
+LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/sender_off_on.sh
 sudo env LD_LIBRARY_PATH=/opt/mxl/lib:/usr/local/lib FI_PROVIDER=tcp tests/integration/flow_cleanup.sh # reader check: root
 ```
 
-`MXL_ROOT` (alias of `MXL_DOMAIN_SCAN_PATH`) must exist or the process exits 78. For a loopback run, a directory on `/dev/shm` is enough. SIGTERM exits 143. A port that cannot be bound exits 75. Invalid configuration exits 78.
+`MXL_ROOT` (alias of `MXL_DOMAIN_SCAN_PATH`) must exist or the process exits 78. For a loopback run, a directory on `/dev/shm` is enough. SIGTERM exits 143. A port that cannot be bound within 30 s exits 75. Invalid configuration exits 78.
 
 ## Runtime notes
 

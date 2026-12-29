@@ -10,13 +10,22 @@ Changes to know before the update:
 - The image has no moving tags `X.Y` and `X` any more. Use `X.Y.Z` or the digest. The existing short tags stay on 1.8.0.
 - No value that started before ends with exit 78 now. A step back to 1.8.0 needs nothing, only empty values and `on`/`off` are read the old way again.
 
+- The agent waits up to 30 s for `WEB_PORT`, `NMOS_PORT` and `NMOS_PORT+1` when one is in use, then exits 75 as before. Before, it exited 75 at once.
+- A flow that goes or comes at the origin is seen by the other agents in about 0.3 s, before in up to 4 s. A short gap that was not seen before is now seen: a function that deletes its whole domain on a restart always loses its mirror when no process reads it (before only when a poll fell into the gap). Both agents need this version, with an older one it works as before.
+
 Added:
 
+- A sender switched off and on again at the origin (the flow goes and comes back with the same id): the mirror says `idle`, `origin_missing` and gets grains again in the same file soon after "on". New: `POST /api/v1/inventory/changed` between the agents. See the README, "A sender switched off and on".
+- `mxl_fabrics_agent_replications_failing`: replications that keep failing, and an example alert on it in `deploy/monitoring/prometheusrule.yaml`.
 - `mxl_fabrics_agent_input_missing_samples_total{input="<flow id>"}`: audio samples the origin overwrote before the agent read them.
 - Yes/no settings also take `on` and `off`, and every form in any case.
 - `THIRD_PARTY_LICENSES.md`, and the licence texts in the image under `/usr/share/doc/mxl-fabrics-agent/`.
 - The image of a version is only built after all unit and integration tests of that commit passed. The check that a version exists already stops the release when the registry gives no clear answer.
-- Integration tests for wrong and empty settings and for `/livez`.
+- Integration tests for wrong and empty settings, `/livez`, a used port, and a sender switched off and on.
+
+Fixed:
+
+- Two agents that start at the same moment with the same temporary directory (two on one host, not in containers of their own) used the same directory for the provider check, and one of them could end with 75 `no_fabric_provider`. Each now has its own.
 
 Changed:
 
