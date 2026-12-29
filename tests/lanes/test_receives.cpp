@@ -374,8 +374,8 @@ TEST_CASE("the memory regions of an audio source stay the same over 5 lost conne
         CHECK(arrived());
     }
     // A target set up again before the source saw the loss.
-    connect("29783");
-    CHECK(shim::regions.load() == regions);
+    connect("29783"); // the row can still show the old connection as active
+    CHECK(waitFor([&] { return shim::regions == regions; }));
     write();
     CHECK(arrived());
     CHECK(origin.rows().at(0).skipped == 0);
