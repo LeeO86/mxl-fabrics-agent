@@ -133,6 +133,8 @@ private:
     // entries older than that are dropped every pass).
     std::map<std::string, std::chrono::steady_clock::time_point> configRebuiltAt_;
     bool adminRebuild_ = false; // MIRROR_ADMIN_REBUILD at start
+    // domain_def.json of a mirror directory that says another domain id -> its content when that was logged.
+    std::map<std::string, std::string> domainIdMismatch_;
     std::chrono::steady_clock::time_point nextFlowReaderScan_{};
     LaneMetrics laneMetrics_; // reconcile thread only
     std::mutex workLogMu_;

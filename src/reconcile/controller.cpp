@@ -25,6 +25,7 @@
 #include <set>
 #include <sstream>
 
+#include <utility>
 namespace mfa
 {
 std::map<std::string, std::string> loadConfigFileText(std::string const& text);
@@ -580,8 +581,12 @@ void Controller::tick()
             bool const mismatch = !existing.empty() && domainIdOf(existing) != remote.domain->domain_id;
             if (mismatch)
             {
-                log::error("mirror_domain_id_mismatch",
-                    {{"path", defPath.string()}, {"existing", domainIdOf(existing)}, {"wanted", remote.domain->domain_id}});
+                // Nothing is written there. One line per content, not one per pass.
+                if (std::exchange(domainIdMismatch_[defPath.string()], existing) != existing)
+                {
+                    log::error("mirror_domain_id_mismatch",
+                        {{"path", defPath.string()}, {"existing", domainIdOf(existing)}, {"wanted", remote.domain->domain_id}});
+                }
             }
             else
             {
