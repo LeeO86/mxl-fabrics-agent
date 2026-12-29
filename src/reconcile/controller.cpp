@@ -72,7 +72,7 @@ std::string domainIdOf(std::string const& text)
     {
         return {};
     }
-    return json::asString(root.get<picojson::object>(), "id").value_or("");
+    return canonicalId(json::asString(root.get<picojson::object>(), "id").value_or(""));
 }
 
 std::string domainDef(std::string const& domainId, std::string const& sourceHost, std::string const& owner)
@@ -1785,7 +1785,7 @@ HttpResponse Controller::handle(HttpRequest const& request)
     }
     if (request.method == "DELETE" && request.path.rfind("/api/v1/mirrors/", 0) == 0)
     {
-        auto const id = request.path.substr(std::string("/api/v1/mirrors/").size());
+        auto const id = canonicalId(request.path.substr(std::string("/api/v1/mirrors/").size()));
         std::lock_guard const tickLock{tickMu_};
         auto const cfg = store_->get();
         DomainRecord const* found = nullptr;
@@ -1910,8 +1910,8 @@ HttpResponse Controller::handle(HttpRequest const& request)
         }
         auto const& obj = body.get<picojson::object>();
         PostRequest post;
-        post.domain_id = json::asString(obj, "domain_id").value_or("");
-        post.flow_id = json::asString(obj, "flow_id").value_or("");
+        post.domain_id = canonicalId(json::asString(obj, "domain_id").value_or(""));
+        post.flow_id = canonicalId(json::asString(obj, "flow_id").value_or(""));
         post.dest_host_id = json::asString(obj, "dest_host_id").value_or("");
         post.target_info = json::asString(obj, "target_info").value_or("");
         post.mirror_layout = json::asString(obj, "mirror_layout").value_or("");

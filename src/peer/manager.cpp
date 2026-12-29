@@ -3,6 +3,7 @@
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/uuid.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -34,7 +35,7 @@ Inventory parseInventoryJson(std::string const& body)
         }
         auto const& domainObj = item.get<picojson::object>();
         DomainRecord domain;
-        domain.domain_id = json::asString(domainObj, "domain_id").value_or("");
+        domain.domain_id = canonicalId(json::asString(domainObj, "domain_id").value_or(""));
         domain.path = json::asString(domainObj, "path").value_or("");
         domain.kind = "local";
         if (domainObj.count("options"))
@@ -52,7 +53,7 @@ Inventory parseInventoryJson(std::string const& body)
                 }
                 auto const& flowObj = flowItem.get<picojson::object>();
                 FlowRecord flow;
-                flow.flow_id = json::asString(flowObj, "flow_id").value_or("");
+                flow.flow_id = canonicalId(json::asString(flowObj, "flow_id").value_or(""));
                 flow.format = json::asString(flowObj, "format").value_or("discrete");
                 flow.media_type = json::asString(flowObj, "media_type").value_or("");
                 flow.active = json::asBool(flowObj, "active").value_or(false);

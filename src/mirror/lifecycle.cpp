@@ -176,8 +176,8 @@ MirrorRebuildRequest parseMirrorRebuildPath(std::string const& path)
         return request;
     }
     request.matched = true;
-    request.domain_id = ids.substr(0, slash);
-    request.flow_id = ids.substr(slash + 1);
+    request.domain_id = canonicalId(ids.substr(0, slash));
+    request.flow_id = canonicalId(ids.substr(slash + 1));
     return request;
 }
 

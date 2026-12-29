@@ -1,6 +1,7 @@
 #include "inventory/model.hpp"
 
 #include "util/jsonutil.hpp"
+#include "util/uuid.hpp"
 
 #include <cmath>
 #include <sstream>
@@ -184,7 +185,7 @@ FlowRecord flowFromDef(std::string const& flowDefJson, std::string const& option
         return flow;
     }
     auto const& obj = root.get<picojson::object>();
-    flow.flow_id = json::asString(obj, "id").value_or("");
+    flow.flow_id = canonicalId(json::asString(obj, "id").value_or(""));
     flow.media_type = json::asString(obj, "media_type").value_or("");
     auto const format = json::asString(obj, "format").value_or("");
     bool audio = format.find("audio") != std::string::npos;

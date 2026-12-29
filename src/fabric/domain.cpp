@@ -8,6 +8,7 @@
 #include "util/net.hpp"
 #include "util/threading.hpp"
 
+#include "util/uuid.hpp"
 #include <algorithm>
 
 #include <mxl/fabrics.h>
@@ -435,7 +436,7 @@ public:
         auto const parsed = json::parse(flowDef);
         if (parsed.is<picojson::object>())
         {
-            id = json::asString(parsed.get<picojson::object>(), "id").value_or("");
+            id = canonicalId(json::asString(parsed.get<picojson::object>(), "id").value_or(""));
         }
         if (id.empty())
         {
