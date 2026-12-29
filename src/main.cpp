@@ -10,6 +10,7 @@
 #include "version.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <csignal>
@@ -105,12 +106,16 @@ int main(int argc, char** argv)
         {
             mfa::log::warn("tai_offset_zero", {{"detail", "CLOCK_TAI offset is 0; grain indices will not match a disciplined facility"}});
         }
-        auto scratch = std::filesystem::temp_directory_path() / "mfa-probe";
-        std::filesystem::create_directories(scratch);
+        // A directory of its own: with a shared name, one of two agents that start together removed it under the other.
+        auto scratch = (std::filesystem::temp_directory_path() / "mfa-probe.XXXXXX").string();
+        if (::mkdtemp(scratch.data()) == nullptr)
+        {
+            throw std::filesystem::filesystem_error("cannot create", scratch, std::error_code(errno, std::generic_category()));
+        }
         mfa::ProviderProbe probe;
         for (int attempt = 0; attempt < 5; ++attempt)
         {
-            probe = mfa::probeFabrics(scratch.string());
+            probe = mfa::probeFabrics(scratch);
             if (probe.ok)
             {
                 break;

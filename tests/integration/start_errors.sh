@@ -30,4 +30,21 @@ code=$(run WEB_ENABLE=On METRICS_PER_FLOW= SCAN_INTERVAL_MS= PEERS= MXL_DOMAIN_S
 [[ "$code" == 124 ]] || { cat "$BASE/out"; fail "On and empty values: exit $code, expected a running agent"; }
 grep -q '"http_listen"' "$BASE/out" || { cat "$BASE/out"; fail "On and empty values: the agent did not start"; }
 say "On and empty values: the agent starts"
+
+# Two agents with one temporary directory: the first one ends its provider probe while the second starts its own.
+mkdir "$BASE/tmp"
+python3 -c '
+import os, sys
+while True:
+    try:
+        os.rmdir(sys.argv[1])
+    except OSError:
+        pass' "$BASE/tmp/mfa-probe" &
+REMOVER=$!
+code=$(run TMPDIR="$BASE/tmp")
+kill "$REMOVER"
+wait "$REMOVER" 2>/dev/null
+[[ "$code" == 124 ]] || { cat "$BASE/out"; fail "probe directory of another agent removed: exit $code, expected a running agent"; }
+grep -q '"http_listen"' "$BASE/out" || { cat "$BASE/out"; fail "probe directory of another agent removed: the agent did not start"; }
+say "another agent removes its probe directory: the agent starts"
 say "passed"
