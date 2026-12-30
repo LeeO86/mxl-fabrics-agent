@@ -244,13 +244,6 @@ struct TargetSlot
     std::string lastError;
     std::string state = "pending";
     bool closed = false; // the MXL target was released after a failed read (see closeFailedTarget)
-    std::vector<std::uint64_t> pendingGrains;
-    struct PendingSamples
-    {
-        std::uint64_t head = 0;
-        std::size_t count = 0;
-    };
-    std::vector<PendingSamples> pendingSamples;
 };
 
 // So many passes that waited for a destination (about 20 ms for audio; a normal transfer takes one or two) mean that
@@ -1541,7 +1534,9 @@ private:
         qp::Scope const scope{context};
         if (writer->second.continuous)
         {
-            for (int n = 0; n < 32; ++n)
+            auto const passStart = std::chrono::steady_clock::now();
+            int committed = 0;
+            for (int n = 0; n < 32; ++n) // each block committed before the next is read, see the grains below
             {
                 std::uint64_t head = 0;
                 std::size_t count = 0;
@@ -1555,16 +1550,8 @@ private:
                     closeFailedTarget(slot, "read samples " + statusText(status));
                     return;
                 }
-                slot.pendingSamples.push_back(TargetSlot::PendingSamples{head, count});
-            }
-            int committed = 0;
-            auto const passStart = std::chrono::steady_clock::now();
-            while (!slot.pendingSamples.empty() && committed < 8)
-            {
-                auto const item = slot.pendingSamples.front();
-                slot.pendingSamples.erase(slot.pendingSamples.begin());
                 mxlMutableWrappedMultiBufferSlice scratch{};
-                auto const opened = mxlFlowWriterOpenSamples(writer->second.writer, item.head, item.count, &scratch);
+                auto const opened = mxlFlowWriterOpenSamples(writer->second.writer, head, count, &scratch);
                 if (opened != MXL_STATUS_OK)
                 {
                     slot.errors += 1;
@@ -1582,13 +1569,13 @@ private:
                 }
                 slot.grains += 1;
                 slot.bytes += (scratch.base.fragments[0].size + scratch.base.fragments[1].size) * scratch.count;
-                slot.head = item.head;
-                slot.lastBatch = item.count;
+                slot.head = head;
+                slot.lastBatch = count;
                 ++committed;
                 auto const& rate = writer->second.info.common.grainRate;
                 if (auto const now = mxlGetCurrentIndex(&rate); now != MXL_UNDEFINED_INDEX)
                 {
-                    note(LaneMetric::SampleAgeDelivered, indexSeconds(now, item.head, rate));
+                    note(LaneMetric::SampleAgeDelivered, indexSeconds(now, head, rate));
                 }
             }
             if (committed > 0)
@@ -1611,6 +1598,9 @@ private:
         else
         {
             auto const passStart = std::chrono::steady_clock::now();
+            int committed = 0;
+            // Each grain is committed before the next is read: that read posts the receive again, and a write can then go
+            // over one more of the oldest grains, which readers only leave alone when the head has moved.
             for (int n = 0; n < 64; ++n)
             {
                 std::uint64_t index = 0;
@@ -1624,13 +1614,6 @@ private:
                     closeFailedTarget(slot, "read grain " + statusText(status));
                     return;
                 }
-                slot.pendingGrains.push_back(index);
-            }
-            int committed = 0;
-            while (!slot.pendingGrains.empty() && committed < 16)
-            {
-                auto const index = slot.pendingGrains.front();
-                slot.pendingGrains.erase(slot.pendingGrains.begin());
                 mxlGrainInfo snapshot{};
                 mxlFlowWriterGetGrainInfo(writer->second.writer, index, &snapshot);
                 mxlGrainInfo opened{};

@@ -69,6 +69,11 @@ ssize_t cqRead(fid_cq* cq, void* buf, size_t count)
     {
         *static_cast<fi_cq_data_entry*>(buf) = held.front();
         held.pop_front();
+        --shim::waiting;
+        if (shim::onRead)
+        {
+            shim::onRead();
+        }
         ++shim::written;
         return 1;
     }
@@ -79,6 +84,7 @@ ssize_t cqRead(fid_cq* cq, void* buf, size_t count)
         if (shim::hold)
         {
             held.push_back(*static_cast<fi_cq_data_entry*>(buf));
+            ++shim::waiting;
             return -FI_EAGAIN;
         }
         ++shim::written;

@@ -159,10 +159,10 @@ index c9a880c..d41b882 100644
           */
          [[nodiscard]]
 diff --git a/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp b/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
-index 8bd26ab..0887f32 100644
+index 8bd26ab..27f5370 100644
 --- a/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
 +++ b/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
-@@ -38,24 +38,18 @@ namespace mxl::lib::fabrics::ofi
+@@ -38,24 +38,19 @@ namespace mxl::lib::fabrics::ofi
  
      void RMAGrainIngressProtocol::start(Endpoint const& endpoint)
      {
@@ -170,8 +170,9 @@ index 8bd26ab..0887f32 100644
 -        {
 -            endpoint.recv(immDataRegion());
 -        }
-+        // Readers of the flow still use the older grains of the ring while the writes go over them. With fewer receives than half the
-+        // ring, the newer half stays right, also when the data of a write without a receive has arrived.
++        // Writes go over the oldest grains of the ring before the head moves, and a reader can still ask for those. It has to compare
++        // the index in the grain header with the one it asked for. With fewer receives than half the ring the newer half stays right
++        // as long as no grain is missing, also when the data of a write without a receive has arrived (not with 2 or 3 grains).
 +        _receives.start(endpoint, (_regions.size() - 1) / 2);
      }
  
@@ -193,7 +194,7 @@ index 8bd26ab..0887f32 100644
  
          auto immData = completionData->data();
          if (!immData)
-@@ -88,14 +82,9 @@ namespace mxl::lib::fabrics::ofi
+@@ -88,14 +83,9 @@ namespace mxl::lib::fabrics::ofi
      void RMAGrainIngressProtocol::reset()
      {}
  
@@ -210,7 +211,7 @@ index 8bd26ab..0887f32 100644
      }
  
      //
-@@ -128,24 +117,17 @@ namespace mxl::lib::fabrics::ofi
+@@ -128,24 +118,17 @@ namespace mxl::lib::fabrics::ofi
  
      void RMASampleIngressProtocol::start(Endpoint const& endpoint)
      {
@@ -240,7 +241,7 @@ index 8bd26ab..0887f32 100644
  
          auto const immData = completionData->data();
          if (!immData)
-@@ -170,14 +152,9 @@ namespace mxl::lib::fabrics::ofi
+@@ -170,14 +153,9 @@ namespace mxl::lib::fabrics::ofi
      void RMASampleIngressProtocol::reset()
      {}
  
@@ -324,7 +325,7 @@ index 9b1c503..9d9a769 100644
      };
  }
 diff --git a/lib/fabrics/ofi/src/internal/RCTarget.cpp b/lib/fabrics/ofi/src/internal/RCTarget.cpp
-index c89076e..adbd8b7 100644
+index c89076e..1947104 100644
 --- a/lib/fabrics/ofi/src/internal/RCTarget.cpp
 +++ b/lib/fabrics/ofi/src/internal/RCTarget.cpp
 @@ -3,6 +3,7 @@
@@ -379,7 +380,7 @@ index c89076e..adbd8b7 100644
                          }
  
                          return WaitForConnection{std::move(state.ep)};
-@@ -161,26 +164,52 @@ namespace mxl::lib::fabrics::ofi
+@@ -161,26 +164,48 @@ namespace mxl::lib::fabrics::ofi
                  {
                      try
                      {
@@ -389,6 +390,7 @@ index c89076e..adbd8b7 100644
                          {
 -                            MXL_INFO("Remote endpoint has shutdown the connection. Transitioning to listening to new connection.");
 -                            return WaitForConnectionRequest{.pep = makeListener(state.ep.domain()->fabric())};
++                            // The receive of a write is posted again by the next read, when the caller has published what it got.
 +                            _proto->refill(state.ep);
 +
 +                            auto [completion, event] = readEndpointQueues<queueReadMode>(state.ep, timeout);
@@ -401,11 +403,6 @@ index c89076e..adbd8b7 100644
 +                            if (completion)
 +                            {
 +                                result = _proto->read(state.ep, *completion);
-+                            }
-+
-+                            if (!state.closing)
-+                            {
-+                                _proto->refill(state.ep);
 +                            }
 +
 +                            if (!state.closing || result)

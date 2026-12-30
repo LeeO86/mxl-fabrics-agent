@@ -278,9 +278,10 @@ TEST_CASE("16 receives are posted, and one again after each completion")
     for (int i = 0; i < 12; ++i)
     {
         CHECK(link.receive() == sent[static_cast<std::size_t>(i)]);
-        CHECK(shim::posted.load() == 17 + i);
+        CHECK(shim::posted.load() == 16 + i); // the next read posts it, after the commit of this grain
     }
     CHECK(link.read() == MXL_ERR_NOT_READY);
+    CHECK(shim::posted.load() == 28);
     CHECK(Link::outstanding() == 16);
 }
 
@@ -331,6 +332,26 @@ TEST_CASE("a short ring gets fewer receives than half its grains, and the newer 
     link.send();
     CHECK(wrong() == std::vector<std::uint64_t>{5, 6, 7, 8});
     for (int i = 0; i < 5; ++i)
+    {
+        head = link.receive();
+        link.publish(head);
+    }
+    CHECK(wrong().empty());
+    // 4 unread, and one more arrives for each one that is read: still never more than 4 beyond the head.
+    for (int i = 0; i < 4; ++i)
+    {
+        link.send();
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        head = link.receive();
+        CHECK(Link::outstanding() == 3); // a fifth one would find no receive until this grain is committed
+        link.publish(head);
+        link.send(); // its first read posts the receive
+        CHECK(Link::outstanding() == 4);
+        CHECK(wrong() == std::vector<std::uint64_t>{6, 7, 8});
+    }
+    for (int i = 0; i < 4; ++i)
     {
         head = link.receive();
         link.publish(head);
@@ -402,6 +423,80 @@ TEST_CASE("a request answers with the error when an audio source cannot register
     CHECK(shim::regions.load() == regions);
 }
 
+TEST_CASE("the agent commits each grain and each block of samples before it reads the next")
+{
+    bool audio = false;
+    SUBCASE("data") {}
+    SUBCASE("audio") { audio = true; }
+    auto const id = audio ? kAudioId : std::string("5f1e0a52-7c41-4d6e-9b3a-1c2d3e4f5a6c");
+    auto const& definition = audio ? kAudio : kData;
+    TempDomain originDir("g", 1000);
+    TempDomain mirrorDir("h", 1000);
+    std::string error;
+    FabricDomain origin(originDir.path.string(), id, openSharedInstance(originDir.path.string(), &error), 0, {});
+    FabricDomain mirror(mirrorDir.path.string(), id, openSharedInstance(mirrorDir.path.string(), &error), 0, {});
+    auto* instance = mxlCreateInstance(originDir.path.c_str(), "");
+    mxlFlowWriter writer = nullptr;
+    mxlFlowConfigInfo config{};
+    bool created = false;
+    REQUIRE(mxlCreateFlowWriter(instance, definition.c_str(), nullptr, &writer, &config, &created) == MXL_STATUS_OK);
+    REQUIRE(mirror.ensureWriter(definition, &error));
+    auto head = mxlGetCurrentIndex(&config.common.grainRate) + (audio ? 0 : 5);
+    auto write = [&] {
+        head += audio ? 240 : 1;
+        if (audio)
+        {
+            mxlMutableWrappedMultiBufferSlice slice{};
+            REQUIRE(mxlFlowWriterOpenSamples(writer, head, 240, &slice) == MXL_STATUS_OK);
+            REQUIRE(mxlFlowWriterCommitSamples(writer) == MXL_STATUS_OK);
+            return;
+        }
+        mxlGrainInfo grain{};
+        std::uint8_t* payload = nullptr;
+        REQUIRE(mxlFlowWriterOpenGrain(writer, head, &grain, &payload) == MXL_STATUS_OK);
+        grain.validSlices = grain.totalSlices;
+        REQUIRE(mxlFlowWriterCommitGrain(writer, &grain) == MXL_STATUS_OK);
+    };
+    write();
+    FabricEndpoint at;
+    at.node = "127.0.0.1";
+    REQUIRE(origin.ensureInitiator("r", id, at, &error));
+    at.service = "29795";
+    auto const setup = mirror.setupTarget("t", id, at, 16);
+    REQUIRE(origin.addInitiatorTarget("r", "node-b", setup.target_info, &error));
+    REQUIRE(waitFor([&] { return origin.rows().at(0).state == "active"; }));
+    write();
+    REQUIRE(waitFor([&] { return mirror.rows().at(0).head == head; }));
+
+    auto* watcher = mxlCreateInstance(mirrorDir.path.c_str(), "");
+    mxlFlowReader reader = nullptr;
+    REQUIRE(mxlCreateFlowReader(watcher, id.c_str(), nullptr, &reader) == MXL_STATUS_OK);
+    std::vector<std::uint64_t> expected{head};
+    std::vector<std::uint64_t> seen; // the mirror's head at each read
+    shim::onRead = [&] {
+        mxlFlowRuntimeInfo runtime{};
+        mxlFlowReaderGetRuntimeInfo(reader, &runtime);
+        seen.push_back(runtime.headIndex);
+    };
+    shim::hold = true;
+    for (int i = 1; i <= 8; ++i)
+    {
+        write();
+        expected.push_back(head);
+        REQUIRE(waitFor([&] { return shim::waiting == i; }));
+    }
+    shim::hold = false;
+    CHECK(waitFor([&] { return mirror.rows().at(0).head == head; }));
+    mirror.destroyTarget("t"); // the reading thread is done
+    shim::onRead = {};
+    expected.pop_back();
+    CHECK(seen == expected);
+    mxlReleaseFlowReader(watcher, reader);
+    mxlDestroyInstance(watcher);
+    mxlReleaseFlowWriter(instance, writer);
+    mxlDestroyInstance(instance);
+}
+
 TEST_CASE("a receive that cannot be posted is posted later and logged once")
 {
     Output output;
@@ -445,6 +540,7 @@ TEST_CASE("an error completion stops the posting until the next connection")
     CHECK(shim::posted.load() == posted + 16);
     auto const third = link.send();
     CHECK(link.receive() == third);
+    CHECK(link.read() == MXL_ERR_NOT_READY);
     CHECK(shim::posted.load() == posted + 17);
 }
 

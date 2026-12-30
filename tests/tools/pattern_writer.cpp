@@ -411,7 +411,8 @@ int rateFlow(std::string const& domain, std::string const& flowId, int seconds, 
 }
 
 // Reads every grain a (mirrored) flow still offers, over and over, and counts those with status OK whose payload has
-// another index stamped: writes that arrived before the mirror's head moved. Fails when the newer half of the ring had one.
+// another index stamped: writes that arrived before the mirror's head moved. Fails when the newer half of the ring had one, or when
+// there was nothing to check.
 int historyFlow(std::string const& domain, std::string const& flowId, int seconds)
 {
     auto* instance = openMirrorDomain(domain);
@@ -467,6 +468,11 @@ int historyFlow(std::string const& domain, std::string const& flowId, int second
               << "\n";
     mxlReleaseFlowReader(instance, reader);
     mxlDestroyInstance(instance);
+    if (checked == 0)
+    {
+        std::cerr << "no grain to check\n";
+        return 1;
+    }
     return newest < ring / 2 ? 2 : 0;
 }
 
