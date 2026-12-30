@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## 1.9.0 (2026-12-31)
+
+Connections over RDMA survive a short hold-up of the destination, one slow destination no longer holds up the others, and a sender that is switched off and on is followed soon after. Update all agents of a mesh together.
+
 Changes to know before the update:
 
 - `/livez` can answer 503 now: when a fabric thread has not moved for 10 s. The body and the log line `lane_stalled` name the flow. A missing peer, origin or registry never gives 503. With a liveness probe on `/livez`, Kubernetes restarts the agent then.
@@ -31,7 +35,7 @@ Added:
 
 Fixed:
 
-- Over `verbs` a destination had only one receive posted, and the first one only after the connection was up. A grain or block of samples that comes when none is posted is the likely cause of connections that end by themselves; this is not proven yet. It now posts 16 before it accepts the connection (for video and data fewer than half the grains of the mirror), and one again for each transfer it has read and committed. One that cannot be posted is tried again and logged once. A reader of a mirror should compare `index` in the grain header with the one it asked for, see the README, "Audio timing". This is a patch to MXL (`docker/patches/`). Only the destination needs the update.
+- Over `verbs` a destination had only one receive posted, and the first one only after the connection was up. A grain or block of samples that comes when none is posted can end the connection. Measured on two hosts with E810 cards, the destination stopped 10 times for 0.03 to 0.2 s: the old code lost 9 or 10 of 10 connections, the new one none (history 1000 ms). With a history of 200 ms it lost none up to 0.06 s; a stop as long as the whole history still ends the connection. It now posts 16 before it accepts the connection (for video and data fewer than half the grains of the mirror), and one again for each transfer it has read and committed. One that cannot be posted is tried again and logged once. A reader of a mirror should compare `index` in the grain header with the one it asked for, see the README, "Audio timing". This is a patch to MXL (`docker/patches/`). Only the destination needs the update.
 - Grains and samples that had arrived but were not read yet were lost when the connection ended. They are now read first.
 - Every lost connection of an audio flow left registered memory behind at the source until the agent stopped. The source now closes its side of the connection and opens it again for the next request. The log `audio_initiator_reopened` says how long that took. The block that was being sent when the connection ended is lost, as before.
 - One frozen destination stopped a flow for all destinations that get it over the same source address, for as long as it was frozen, and a slow one delayed them all: the next grain or block of samples waited until every destination had the last one. Each destination now goes on by itself. Only the source needs the update.
