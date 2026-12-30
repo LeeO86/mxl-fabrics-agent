@@ -39,6 +39,8 @@ RUN git init /tmp/mxl \
     && git -C /tmp/mxl remote add origin https://github.com/dmf-mxl/mxl.git \
     && git -C /tmp/mxl fetch --depth 1 origin "${MXL_REF}" \
     && git -C /tmp/mxl checkout FETCH_HEAD
+COPY docker/patches/ /tmp/patches/
+RUN git -C /tmp/mxl apply /tmp/patches/*.patch
 COPY docker/mxl-vcpkg.json /tmp/mxl-manifest/vcpkg.json
 # The build image has no Python. Insert the vcpkg baseline with sed.
 RUN BASELINE="$(git -C /opt/vcpkg rev-parse HEAD)" \
@@ -101,6 +103,6 @@ RUN ldconfig \
 USER 1000:1000
 LABEL org.opencontainers.image.source="https://github.com/LeeO86/mxl-fabrics-agent" \
       org.opencontainers.image.licenses="MIT" \
-      io.dmf.mxl.revision="218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7"
+      io.dmf.mxl.revision="218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7+patches"
 EXPOSE 8095 3232 3233
 ENTRYPOINT ["/usr/local/bin/mxl-fabrics-agent"]

@@ -27,6 +27,8 @@ struct Fake
     rdma_cm_event* event = nullptr;
     ibv_qp_attr attr{};
     int queryResult = 0;
+    ibv_async_event asyncEvent{};
+    int asyncResult = 0;
 };
 Fake* gFake = nullptr;
 
@@ -102,6 +104,17 @@ int fakeQuery(ibv_qp*, ibv_qp_attr* attr, int mask, ibv_qp_init_attr*)
     return gFake->queryResult;
 }
 
+int fakeGetAsyncEvent(ibv_context*, ibv_async_event* event)
+{
+    *event = gFake->asyncEvent;
+    return gFake->asyncResult;
+}
+
+char const* fakeEventName(ibv_event_type type)
+{
+    return type == IBV_EVENT_QP_ACCESS_ERR ? "local access violation work queue error" : "other";
+}
+
 qp::Ops fakeOps()
 {
     qp::Ops ops;
@@ -112,6 +125,8 @@ qp::Ops fakeOps()
     ops.destroyId = fakeDestroy;
     ops.destroyEp = fakeDestroyEp;
     ops.queryQp = fakeQuery;
+    ops.getAsyncEvent = fakeGetAsyncEvent;
+    ops.eventName = fakeEventName;
     return ops;
 }
 
@@ -339,6 +354,96 @@ TEST_CASE("a failed connect, an error event or a destroyed id forget the connect
     fake.calls.clear();
     CHECK(hooks.connect(&d.id, &param) == 0);
     CHECK(fake.calls == std::vector<std::string>{"connect"});
+}
+
+TEST_CASE("an event of a queue pair is reported with its flow and peer")
+{
+    struct Seen
+    {
+        qp::Report report;
+        std::string event;
+        bool error;
+    };
+    Fake fake;
+    gFake = &fake;
+    std::vector<Seen> seen;
+    qp::Hooks hooks(fakeOps(), {}, [&](qp::Report const& r, std::string const& event, bool error) { seen.push_back({r, event, error}); });
+    Connection c;
+    rdma_conn_param param{};
+    std::string const flow = "f-video";
+    std::string const peer = "node-a";
+    qp::Context context;
+    context.role = "destination";
+    context.flowId = &flow;
+    context.peer = &peer;
+    {
+        qp::Scope const scope{context};
+        CHECK(hooks.accept(&c.id, &param) == 0);
+    }
+    fake.event = &c.event;
+    rdma_cm_event* got = nullptr;
+    hooks.getEvent(nullptr, &got);
+
+    // Read by any lane: no context.
+    ibv_async_event event{};
+    fake.asyncEvent.element.qp = &c.queuePair;
+    fake.asyncEvent.event_type = IBV_EVENT_QP_ACCESS_ERR;
+    CHECK(hooks.getAsyncEvent(&c.context, &event) == 0);
+    CHECK(event.event_type == IBV_EVENT_QP_ACCESS_ERR);
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0].error);
+    CHECK(seen[0].event == "local access violation work queue error");
+    CHECK(seen[0].report.role == "destination");
+    CHECK(seen[0].report.flowId == "f-video");
+    CHECK(seen[0].report.peer == "node-a");
+    CHECK(seen[0].report.qpNum == 0x1234);
+
+    // The same number on another device is another queue pair.
+    Connection other;
+    std::strcpy(other.device.name, "mlx5_1");
+    fake.asyncEvent.element.qp = &other.queuePair;
+    hooks.getAsyncEvent(&other.context, &event);
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[1].report.flowId.empty());
+    CHECK(seen[1].report.device == "mlx5_1");
+
+    // No event waiting, and an event of the port.
+    fake.asyncResult = -1;
+    CHECK(hooks.getAsyncEvent(&c.context, &event) == -1);
+    fake.asyncResult = 0;
+    fake.asyncEvent.event_type = IBV_EVENT_PORT_ERR;
+    hooks.getAsyncEvent(&c.context, &event);
+    CHECK(seen.size() == 2);
+
+    c.event.event = RDMA_CM_EVENT_DISCONNECTED;
+    hooks.getEvent(nullptr, &got);
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[2].event == "disconnected");
+    CHECK_FALSE(seen[2].error);
+    CHECK(seen[2].report.flowId == "f-video");
+
+    // Known until the id is destroyed.
+    fake.asyncEvent.element.qp = &c.queuePair;
+    fake.asyncEvent.event_type = IBV_EVENT_QP_FATAL;
+    hooks.getAsyncEvent(&c.context, &event);
+    CHECK(seen.back().report.flowId == "f-video");
+    hooks.destroyEp(&c.id);
+    hooks.getAsyncEvent(&c.context, &event);
+    CHECK(seen.back().report.flowId.empty());
+    CHECK(seen.back().report.qpNum == 0x1234);
+}
+
+TEST_CASE("fabric_qp_event is limited per flow, with the number left out")
+{
+    qp::LogLimit limit;
+    std::chrono::steady_clock::time_point const t{std::chrono::hours(1)};
+    using std::chrono::seconds;
+    CHECK(limit.due("a", t) == 0);
+    CHECK_FALSE(limit.due("a", t + seconds(1)));
+    CHECK_FALSE(limit.due("a", t + seconds(9)));
+    CHECK(limit.due("b", t + seconds(9)) == 0);
+    CHECK(limit.due("a", t + seconds(10)) == 2);
+    CHECK(limit.due("a", t + seconds(20)) == 0);
 }
 
 TEST_CASE("without librdmacm the hooks fail with ENOSYS")

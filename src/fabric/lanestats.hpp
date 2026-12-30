@@ -113,6 +113,7 @@ enum class LaneMetric : std::size_t
     DeliveryGap,        // continuous destination: time between two passes that committed samples
     SampleTransfer,     // continuous source: one transfer from post to completion
     GrainTransfer,      // discrete source: one grain from transfer to completion
+    CompletionRead,     // destination: time between two reads of the target's completions
     Count
 };
 inline constexpr std::size_t kLaneMetrics = static_cast<std::size_t>(LaneMetric::Count);

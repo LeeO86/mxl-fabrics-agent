@@ -79,7 +79,7 @@ jobs:
             latest=false
           labels: |
             org.opencontainers.image.licenses=MIT
-            io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
+            io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7+patches
       - id: build
         uses: docker/build-push-action@v6
         with:

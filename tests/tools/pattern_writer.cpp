@@ -410,6 +410,72 @@ int rateFlow(std::string const& domain, std::string const& flowId, int seconds, 
     return rate >= minRate ? 0 : 2;
 }
 
+// Reads every grain a (mirrored) flow still offers, over and over, and counts those with status OK whose payload has
+// another index stamped: writes that arrived before the mirror's head moved. Fails when the newer half of the ring had one, or when
+// there was nothing to check.
+int historyFlow(std::string const& domain, std::string const& flowId, int seconds)
+{
+    auto* instance = openMirrorDomain(domain);
+    if (instance == nullptr)
+    {
+        return 1;
+    }
+    mxlFlowReader reader = nullptr;
+    mxlFlowConfigInfo config{};
+    if (mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK ||
+        mxlFlowReaderGetConfigInfo(reader, &config) != MXL_STATUS_OK)
+    {
+        std::cerr << "no flow " << flowId << " in " << domain << "\n";
+        return 1;
+    }
+    std::uint64_t const ring = config.discrete.grainCount;
+    std::uint64_t checked = 0;
+    std::uint64_t wrong = 0;
+    std::uint64_t newest = ring; // smallest distance from the head of a wrong grain
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        mxlFlowRuntimeInfo before{};
+        mxlFlowRuntimeInfo after{};
+        for (std::uint64_t age = 0; age < ring; ++age)
+        {
+            mxlFlowReaderGetRuntimeInfo(reader, &before);
+            mxlGrainInfo info{};
+            std::uint8_t* payload = nullptr;
+            if (before.headIndex < ring || mxlFlowReaderGetGrainNonBlocking(reader, before.headIndex - age, &info, &payload) != MXL_STATUS_OK ||
+                payload == nullptr || (info.flags & MXL_GRAIN_FLAG_INVALID) != 0)
+            {
+                continue;
+            }
+            std::uint64_t stamp = 0;
+            std::memcpy(&stamp, payload, sizeof(stamp));
+            mxlFlowReaderGetRuntimeInfo(reader, &after);
+            if (after.headIndex != before.headIndex)
+            {
+                continue; // the ring moved on in between
+            }
+            ++checked;
+            // Older than its index: a grain that never arrived.
+            if (stamp > before.headIndex - age)
+            {
+                ++wrong;
+                newest = std::min(newest, age);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::cout << "ring " << ring << " checked " << checked << " wrong " << wrong << " newest_wrong_age " << (wrong == 0 ? -1 : static_cast<long long>(newest))
+              << "\n";
+    mxlReleaseFlowReader(instance, reader);
+    mxlDestroyInstance(instance);
+    if (checked == 0)
+    {
+        std::cerr << "no grain to check\n";
+        return 1;
+    }
+    return newest < ring / 2 ? 2 : 0;
+}
+
 // Value of sample `index` of channel `channel` in the audio pattern: never 0 (a missing sample) and
 // exact in a float.
 float audioSample(std::uint64_t index, std::uint32_t channel)
@@ -794,6 +860,10 @@ int main(int argc, char** argv)
     if (argc > 4 && std::string(argv[1]) == "audit")
     {
         return auditFlow(argv[2], argv[3], std::atoi(argv[4]));
+    }
+    if (argc > 4 && std::string(argv[1]) == "history")
+    {
+        return historyFlow(argv[2], argv[3], std::atoi(argv[4]));
     }
     if (argc > 1 && std::string(argv[1]) == "read")
     {

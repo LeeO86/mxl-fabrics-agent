@@ -8,7 +8,7 @@ namespace
 {
 char const* const kHistogramNames[] = {"replication_sample_age_seconds", "replication_delivery_gap_seconds", "sample_transfer_seconds",
     "grain_transfer_seconds", "fabric_thread_stall_seconds"};
-char const* const kMaxNames[] = {"replication_sample_age_max_seconds", "sample_transfer_max_seconds"};
+char const* const kMaxNames[] = {"replication_sample_age_max_seconds", "sample_transfer_max_seconds", "replication_read_gap_max_seconds"};
 char const* const kCounterNames[] = {"replication_late_deliveries_total", "sample_transfer_stalls_total", "grain_transfer_stalls_total",
     "input_missing_samples_total"};
 
@@ -50,6 +50,8 @@ void LaneMetrics::collect(LaneStats const& lane, bool perFlow, Histograms& histo
     }
     auto const gap = static_cast<std::size_t>(LaneMetric::DeliveryGap);
     add("replication_delivery_gap_seconds", flow, lane.histograms[gap]);
+    auto const read = static_cast<std::size_t>(LaneMetric::CompletionRead);
+    max("replication_read_gap_max_seconds", flow, lane.maxes[read], lane.histograms[read]);
     // Continuous and (since 1.7.3) discrete destinations.
     if (lane.deliveries != 0 || lane.histograms[gap].count != 0)
     {

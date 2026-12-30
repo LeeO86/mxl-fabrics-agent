@@ -43,6 +43,7 @@ jobs:
           git -C /tmp/mxl remote add origin https://github.com/dmf-mxl/mxl.git
           git -C /tmp/mxl fetch --depth 1 origin 218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
           git -C /tmp/mxl checkout FETCH_HEAD
+          git -C /tmp/mxl apply "$PWD"/docker/patches/*.patch
           mkdir -p /tmp/mxl-manifest
           python3 - <<'PY'
           import json, pathlib, subprocess

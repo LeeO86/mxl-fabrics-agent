@@ -1,5 +1,5 @@
-// librdmacm entry points of the agent binary (see fabric/qpcontrol.hpp). libfabric's verbs provider calls these
-// through the dynamic linker, which finds the executable's definitions first; they call librdmacm's own.
+// librdmacm entry points (and ibv_get_async_event) of the agent binary (see fabric/qpcontrol.hpp). libfabric's verbs
+// provider calls these through the dynamic linker, which finds the executable's definitions first; they call the library's own.
 // CMakeLists.txt exports them from the executable (--export-dynamic-symbol).
 
 #include "fabric/qpcontrol.hpp"
@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 
 #include <cerrno>
+#include <string_view>
 #include <utility>
 
 namespace
@@ -48,7 +49,9 @@ mfa::qp::Hooks& hooks()
         ops.destroyEp = rdmacm<decltype(ops.destroyEp)>("rdma_destroy_ep");
         // libibverbs is loaded with librdmacm (libfabric needs both).
         ops.queryQp = reinterpret_cast<decltype(ops.queryQp)>(lookup("libibverbs.so.1", "ibv_query_qp", RTLD_DEFAULT));
-        return new mfa::qp::Hooks(ops, &mfa::qp::record);
+        ops.getAsyncEvent = reinterpret_cast<decltype(ops.getAsyncEvent)>(lookup("libibverbs.so.1", "ibv_get_async_event", RTLD_NEXT));
+        ops.eventName = reinterpret_cast<decltype(ops.eventName)>(lookup("libibverbs.so.1", "ibv_event_type_str", RTLD_DEFAULT));
+        return new mfa::qp::Hooks(ops, &mfa::qp::record, &mfa::qp::recordEvent);
     }();
     return *instance;
 }
@@ -80,19 +83,25 @@ void rdma_destroy_ep(struct rdma_cm_id* id)
 {
     hooks().destroyEp(id);
 }
+
+int ibv_get_async_event(struct ibv_context* context, struct ibv_async_event* event)
+{
+    return hooks().getAsyncEvent(context, event);
+}
 }
 
 namespace mfa::qp
 {
-// The dynamic linker hands out the binary's hooks, and librdmacm's own are behind them (the startup log, lane-tests).
+// The dynamic linker hands out the binary's hooks, and the libraries' own are behind them (the startup log, lane-tests).
 bool hooksResolved()
 {
     std::pair<char const*, void*> const hooked[] = {{"rdma_connect", reinterpret_cast<void*>(&rdma_connect)},
         {"rdma_accept", reinterpret_cast<void*>(&rdma_accept)}, {"rdma_get_cm_event", reinterpret_cast<void*>(&rdma_get_cm_event)},
-        {"rdma_destroy_id", reinterpret_cast<void*>(&rdma_destroy_id)}, {"rdma_destroy_ep", reinterpret_cast<void*>(&rdma_destroy_ep)}};
+        {"rdma_destroy_id", reinterpret_cast<void*>(&rdma_destroy_id)}, {"rdma_destroy_ep", reinterpret_cast<void*>(&rdma_destroy_ep)},
+        {"ibv_get_async_event", reinterpret_cast<void*>(&ibv_get_async_event)}};
     for (auto const& [name, self] : hooked)
     {
-        auto* real = lookup("librdmacm.so.1", name, RTLD_NEXT);
+        auto* real = lookup(std::string_view(name).starts_with("ibv_") ? "libibverbs.so.1" : "librdmacm.so.1", name, RTLD_NEXT);
         if (::dlsym(RTLD_DEFAULT, name) != self || real == nullptr || real == self)
         {
             return false;

@@ -32,7 +32,7 @@ Made by `docker/third-party.sh` during the image build. mxl-fabrics-agent itself
 | --- | --- | --- | --- | --- | --- |
 TEXT
 
-row MXL "$MXL_REF" Apache-2.0 https://github.com/dmf-mxl/mxl "shared library" "$MXL_SRC/LICENSE.txt"
+row MXL "$MXL_REF" Apache-2.0 https://github.com/dmf-mxl/mxl "shared library, changed by \`docker/patches/\`" "$MXL_SRC/LICENSE.txt"
 row fmt "$(port fmt)" MIT https://github.com/fmtlib/fmt "in libmxl" "$vcpkg/fmt/copyright"
 row spdlog "$(port spdlog)" MIT https://github.com/gabime/spdlog "in libmxl" "$vcpkg/spdlog/copyright"
 row stduuid "$(port stduuid)" MIT https://github.com/mariusbancila/stduuid "in libmxl" "$vcpkg/stduuid/copyright"

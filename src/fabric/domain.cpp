@@ -239,17 +239,11 @@ struct TargetSlot
     std::string peerHost; // the source host (for the fabric_qp log)
     std::size_t lastBatch = 1; // samples in the last committed batch (a "grain" of a continuous flow)
     std::chrono::steady_clock::time_point deliveredAt{}; // last pass that committed samples or grains
+    std::chrono::steady_clock::time_point readAt{}; // last read of the completions
     GapWindow gaps; // the delivery gaps of a continuous flow (the usual one for replication_late_deliveries_total)
     std::string lastError;
     std::string state = "pending";
     bool closed = false; // the MXL target was released after a failed read (see closeFailedTarget)
-    std::vector<std::uint64_t> pendingGrains;
-    struct PendingSamples
-    {
-        std::uint64_t head = 0;
-        std::size_t count = 0;
-    };
-    std::vector<PendingSamples> pendingSamples;
 };
 
 // So many passes that waited for a destination (about 20 ms for audio; a normal transfer takes one or two) mean that
@@ -301,6 +295,7 @@ struct InitiatorSlot
     std::string lastTransfer;
     std::string lostTransfer;
     std::uint64_t grainsAtConnect = 0;
+    std::chrono::steady_clock::duration closeTook{}; // the last closeIdleAudio
     std::string setupLayout; // the origin's files when the initiator was set up: what its regions hold
 };
 
@@ -796,6 +791,7 @@ public:
             mxlFabricsFreeTargetInfo(existing->second);
             slot.targets.erase(existing);
             slot.targetTexts.erase(destHost);
+            closeIdleAudio(slot);
         }
         mxlFabricsTargetInfo info = nullptr;
         auto const status = mxlFabricsTargetInfoFromString(targetInfo.c_str(), &info);
@@ -807,16 +803,39 @@ public:
             }
             return false;
         }
-        // Without an initiator (the origin flow is gone) the target is added when the flow is back.
-        auto const add = slot.initiator != nullptr ? mxlFabricsInitiatorAddTarget(slot.initiator, info) : MXL_STATUS_OK;
-        if (add != MXL_STATUS_OK)
+        auto const start = std::chrono::steady_clock::now();
+        std::string failure;
+        // The initiator was closed after a loss (closeIdleAudio, closeFailedInitiator). Opened here and not by the next
+        // pass, so that the answer to the request says when it fails.
+        bool const reopened = slot.initiator == nullptr && slot.targets.empty() && reopenInitiator(slot, &failure);
+        if (!failure.empty() && fileInode(dataPath(slot.flowId)) == 0)
+        {
+            failure.clear(); // the origin flow is gone: the target is added when it is back (checkOrigin)
+        }
+        if (failure.empty() && slot.initiator != nullptr)
+        {
+            if (auto const add = mxlFabricsInitiatorAddTarget(slot.initiator, info); add != MXL_STATUS_OK)
+            {
+                failure = "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")";
+            }
+        }
+        if (!failure.empty())
         {
             mxlFabricsFreeTargetInfo(info);
+            closeIdleAudio(slot); // with what it had registered up to the failure
+            slot.lastError = failure;
+            publish();
             if (error != nullptr)
             {
-                *error = "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")";
+                *error = failure;
             }
             return false;
+        }
+        if (reopened && slot.continuous)
+        {
+            auto const ms = [](auto d) { return std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(d).count() / 1000.0); };
+            log::info("audio_initiator_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}, {"peer", destHost},
+                                                      {"close_ms", ms(slot.closeTook)}, {"open_ms", ms(std::chrono::steady_clock::now() - start)}});
         }
         slot.targets.emplace(destHost, info);
         slot.peer = destHost;
@@ -1018,6 +1037,39 @@ private:
         closeInitiator(slot);
     }
 
+    // MXL registers new memory for every target added to an audio initiator and gives it back only with the
+    // initiator. So an audio initiator without a target is closed; the next request opens it again. It goes on
+    // after the last sample sent. Each destination has its own initiator and connection, but closing and opening
+    // one runs on the flow's lane and holds up the transfers to the others for that time (audio_initiator_reopened).
+    void closeIdleAudio(InitiatorSlot& slot)
+    {
+        if (!slot.continuous || !slot.targets.empty() || slot.initiator == nullptr)
+        {
+            return;
+        }
+        auto const start = std::chrono::steady_clock::now();
+        auto const primed = slot.primed;
+        closeInitiator(slot);
+        slot.primed = primed;
+        slot.closeTook = std::chrono::steady_clock::now() - start;
+    }
+
+    // openInitiator for a slot that had one before.
+    bool reopenInitiator(InitiatorSlot& slot, std::string* error)
+    {
+        auto const inode = slot.inode;
+        if (!openInitiator(slot, error))
+        {
+            return false;
+        }
+        if (slot.inode != inode)
+        {
+            slot.primed = false; // another file: start at its newest
+        }
+        slot.checkedAt = std::chrono::steady_clock::now();
+        return true;
+    }
+
     // Closes initiator (and with it the connections) and reader; the targets stay to be added again.
     void closeInitiator(InitiatorSlot& slot)
     {
@@ -1082,13 +1134,17 @@ private:
             }
             return;
         }
-        if (slot.initiator != nullptr || !openInitiator(slot, nullptr))
+        if (slot.initiator != nullptr || !reopenInitiator(slot, nullptr))
         {
             return;
         }
         for (auto const& [_, info] : slot.targets)
         {
-            mxlFabricsInitiatorAddTarget(slot.initiator, info);
+            if (auto const add = mxlFabricsInitiatorAddTarget(slot.initiator, info); add != MXL_STATUS_OK)
+            {
+                closeFailedInitiator(key, slot, "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")");
+                return;
+            }
         }
         log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
     }
@@ -1181,6 +1237,7 @@ private:
             slot.targets.clear();
             slot.targetTexts.clear();
             updateEntryBytes(slot);
+            closeIdleAudio(slot);
             slot.connected = false;
             slot.errors += 1;
             slot.lastError = "connection shut down (failed transfer or closed by the destination)";
@@ -1460,6 +1517,13 @@ private:
         {
             return;
         }
+        // What arrives in between must fit into the posted receives.
+        auto const readAt = std::chrono::steady_clock::now();
+        if (slot.readAt != std::chrono::steady_clock::time_point{})
+        {
+            note(LaneMetric::CompletionRead, std::chrono::duration<double>(readAt - slot.readAt).count());
+        }
+        slot.readAt = readAt;
         auto const errorsBefore = slot.errors;
         auto const grainsBefore = slot.grains;
         // The reads accept the source's connection (rdma_accept and its events): see pumpInitiator.
@@ -1470,7 +1534,9 @@ private:
         qp::Scope const scope{context};
         if (writer->second.continuous)
         {
-            for (int n = 0; n < 32; ++n)
+            auto const passStart = std::chrono::steady_clock::now();
+            int committed = 0;
+            for (int n = 0; n < 32; ++n) // each block committed before the next is read, see the grains below
             {
                 std::uint64_t head = 0;
                 std::size_t count = 0;
@@ -1484,16 +1550,8 @@ private:
                     closeFailedTarget(slot, "read samples " + statusText(status));
                     return;
                 }
-                slot.pendingSamples.push_back(TargetSlot::PendingSamples{head, count});
-            }
-            int committed = 0;
-            auto const passStart = std::chrono::steady_clock::now();
-            while (!slot.pendingSamples.empty() && committed < 8)
-            {
-                auto const item = slot.pendingSamples.front();
-                slot.pendingSamples.erase(slot.pendingSamples.begin());
                 mxlMutableWrappedMultiBufferSlice scratch{};
-                auto const opened = mxlFlowWriterOpenSamples(writer->second.writer, item.head, item.count, &scratch);
+                auto const opened = mxlFlowWriterOpenSamples(writer->second.writer, head, count, &scratch);
                 if (opened != MXL_STATUS_OK)
                 {
                     slot.errors += 1;
@@ -1511,13 +1569,13 @@ private:
                 }
                 slot.grains += 1;
                 slot.bytes += (scratch.base.fragments[0].size + scratch.base.fragments[1].size) * scratch.count;
-                slot.head = item.head;
-                slot.lastBatch = item.count;
+                slot.head = head;
+                slot.lastBatch = count;
                 ++committed;
                 auto const& rate = writer->second.info.common.grainRate;
                 if (auto const now = mxlGetCurrentIndex(&rate); now != MXL_UNDEFINED_INDEX)
                 {
-                    note(LaneMetric::SampleAgeDelivered, indexSeconds(now, item.head, rate));
+                    note(LaneMetric::SampleAgeDelivered, indexSeconds(now, head, rate));
                 }
             }
             if (committed > 0)
@@ -1540,6 +1598,9 @@ private:
         else
         {
             auto const passStart = std::chrono::steady_clock::now();
+            int committed = 0;
+            // Each grain is committed before the next is read: that read posts the receive again, and a write can then go
+            // over one more of the oldest grains, which readers only leave alone when the head has moved.
             for (int n = 0; n < 64; ++n)
             {
                 std::uint64_t index = 0;
@@ -1553,13 +1614,6 @@ private:
                     closeFailedTarget(slot, "read grain " + statusText(status));
                     return;
                 }
-                slot.pendingGrains.push_back(index);
-            }
-            int committed = 0;
-            while (!slot.pendingGrains.empty() && committed < 16)
-            {
-                auto const index = slot.pendingGrains.front();
-                slot.pendingGrains.erase(slot.pendingGrains.begin());
                 mxlGrainInfo snapshot{};
                 mxlFlowWriterGetGrainInfo(writer->second.writer, index, &snapshot);
                 mxlGrainInfo opened{};

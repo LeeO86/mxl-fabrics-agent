@@ -134,7 +134,7 @@ Repository layout (mirrors the sibling repos):
 .github/workflows/   CI and image publishing
 cmake/               find modules, helpers
 deploy/              Kubernetes manifests, Grafana dashboard, Prometheus examples
-docker/              Dockerfile, docker-compose demo
+docker/              Dockerfile, docker-compose demo, patches/ (changes to MXL)
 src/                 C++ sources
 tests/               unit + integration
 third_party/         doctest
@@ -908,6 +908,7 @@ Tabs:
 | `replication_sample_age_max_seconds` | gauge | stage, flow_id; the largest of those in the last 10 s (since 1.7.2) |
 | `replication_delivery_gap_seconds` | histogram | flow_id; destination, continuous flows: time between two passes that committed samples (since 1.7.2) |
 | `replication_late_deliveries_total` | counter | flow_id; destination: a continuous flow's gaps longer than twice its usual gap (the 98th percentile of its last 256 gaps, so more than about 6 long gaps in 256 deliveries, about 1 s, become the usual gap and stop counting; 1.7.2: a moving average) and at least 10 ms; a discrete flow's gaps between two passes that committed grains longer than two grain periods and at least 10 ms (since 1.7.3; 1.7.2 counted no discrete flow); gaps include the origin's pauses (since 1.7.2) |
+| `replication_read_gap_max_seconds` | gauge | flow_id; destination: longest time between two reads of the completions in the last 10 s |
 | `fabric_thread_stall_seconds` | histogram | task; a lane's thread made no pass for longer than 20 ms while it had something to pump, with the slowest call into the lane in between (`pass`: none, the thread got no CPU or a pass was slow) (since 1.7.2) |
 | `reconcile_work_seconds` | histogram | work (`plan`, `pulls`, `lanes`, `cleanup_domains`, `cleanup_flows`, `health`, `metrics`, `tick`, `reader_scan`, `peer_poll`, `inventory_scan`); durations of the periodic work (since 1.7.2) |
 | `setup_seconds` | histogram | phase (target_setup, handshake, first_grain) (not implemented yet) |
@@ -1013,7 +1014,7 @@ Same as the siblings:
   integration tests of its commit passed.
   `main` → moving `nightly-dev`. Every build without a tag → `git-<sha7>`.
   `latest` is not published. OCI labels include `org.opencontainers.image.source`,
-  `.revision`, `.licenses`, and `io.dmf.mxl.revision` (the MXL commit).
+  `.revision`, `.licenses`, and `io.dmf.mxl.revision` (the MXL commit, `+patches` with `docker/patches/`).
   The runtime image runs as uid 1000. Host networking needs `IPC_LOCK` for RDMA,
   not root.
 

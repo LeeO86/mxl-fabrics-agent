@@ -104,7 +104,7 @@ curl -sf --max-time 1 http://127.0.0.1:18195/readyz >/dev/null || {
 }
 say "ready"
 
-NODE_ID="$(curl -sf --max-time 2 http://127.0.0.1:18981/x-nmos/query/v1.3/nodes | python3 -c 'import json,sys; ids=[n.get("id","") for n in json.load(sys.stdin) if n.get("id")!="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]; print(ids[0] if ids else "")')"
+NODE_ID="$(curl -sf --max-time 2 http://127.0.0.1:18981/x-nmos/query/v1.3/nodes | python3 -c 'import json,sys; ids=[n.get("id","") for n in json.load(sys.stdin) if not n.get("id","").startswith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb")]; print(ids[0] if ids else "")')"
 [[ -n "$NODE_ID" ]] || fail "registered node was not visible on the query API"
 say "registered $NODE_ID"
 
