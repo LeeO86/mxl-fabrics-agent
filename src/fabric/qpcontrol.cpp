@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace mfa::qp
@@ -522,10 +523,35 @@ void record(Report const& report)
     }
 }
 
+std::optional<std::uint64_t> LogLimit::due(std::string const& key, std::chrono::steady_clock::time_point now)
+{
+    // Flows that are gone.
+    std::erase_if(entries_, [&](auto const& item) { return now - item.second.loggedAt > 60 * kInterval; });
+    auto const [it, added] = entries_.try_emplace(key);
+    if (!added && now - it->second.loggedAt < kInterval)
+    {
+        it->second.unlogged += 1;
+        return std::nullopt;
+    }
+    it->second.loggedAt = now;
+    return std::exchange(it->second.unlogged, 0);
+}
+
 void recordEvent(Report const& report, std::string const& event, bool error)
 {
+    std::optional<std::uint64_t> unlogged;
+    {
+        static auto* limit = new LogLimit; // never destroyed, as countsMu
+        std::lock_guard const lock{countsMu()};
+        unlogged = limit->due(report.flowId + "/" + report.peer + "/" + report.role + "/" + report.device + "/" + event, std::chrono::steady_clock::now());
+    }
+    if (!unlogged)
+    {
+        return;
+    }
     std::vector<log::Field> const fields{{"event_type", event}, {"role", report.role}, {"flow_id", report.flowId}, {"peer", report.peer},
-        {"local", report.local}, {"remote", report.remote}, {"device", report.device}, {"qp_num", std::to_string(report.qpNum)}};
+        {"local", report.local}, {"remote", report.remote}, {"device", report.device}, {"qp_num", std::to_string(report.qpNum)},
+        {"unlogged", std::to_string(*unlogged)}};
     if (error)
     {
         log::warn("fabric_qp_event", fields);

@@ -433,6 +433,19 @@ TEST_CASE("an event of a queue pair is reported with its flow and peer")
     CHECK(seen.back().report.qpNum == 0x1234);
 }
 
+TEST_CASE("fabric_qp_event is limited per flow, with the number left out")
+{
+    qp::LogLimit limit;
+    std::chrono::steady_clock::time_point const t{std::chrono::hours(1)};
+    using std::chrono::seconds;
+    CHECK(limit.due("a", t) == 0);
+    CHECK_FALSE(limit.due("a", t + seconds(1)));
+    CHECK_FALSE(limit.due("a", t + seconds(9)));
+    CHECK(limit.due("b", t + seconds(9)) == 0);
+    CHECK(limit.due("a", t + seconds(10)) == 2);
+    CHECK(limit.due("a", t + seconds(20)) == 0);
+}
+
 TEST_CASE("without librdmacm the hooks fail with ENOSYS")
 {
     qp::Hooks hooks(qp::Ops{});

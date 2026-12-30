@@ -266,7 +266,7 @@ struct InitiatorSlot
     mxlFlowReader reader = nullptr;
     std::uint64_t inode = 0; // the origin's data file when the reader was opened
     std::chrono::steady_clock::time_point checkedAt{}; // last check of that file
-    bool reopen = false;     // check at once: the reader reported the origin flow invalid (re-created), or closeIdleAudio
+    bool reopen = false;     // the reader reported the origin flow invalid (re-created)
     bool continuous = false;
     mxlFlowConfigInfo info{};
     std::string provider;
@@ -302,6 +302,7 @@ struct InitiatorSlot
     std::string lastTransfer;
     std::string lostTransfer;
     std::uint64_t grainsAtConnect = 0;
+    std::chrono::steady_clock::duration closeTook{}; // the last closeIdleAudio
     std::string setupLayout; // the origin's files when the initiator was set up: what its regions hold
 };
 
@@ -809,16 +810,39 @@ public:
             }
             return false;
         }
-        // Without an initiator (the origin flow is gone) the target is added when the flow is back.
-        auto const add = slot.initiator != nullptr ? mxlFabricsInitiatorAddTarget(slot.initiator, info) : MXL_STATUS_OK;
-        if (add != MXL_STATUS_OK)
+        auto const start = std::chrono::steady_clock::now();
+        std::string failure;
+        // The initiator was closed after a loss (closeIdleAudio, closeFailedInitiator). Opened here and not by the next
+        // pass, so that the answer to the request says when it fails.
+        bool const reopened = slot.initiator == nullptr && slot.targets.empty() && reopenInitiator(slot, &failure);
+        if (!failure.empty() && fileInode(dataPath(slot.flowId)) == 0)
+        {
+            failure.clear(); // the origin flow is gone: the target is added when it is back (checkOrigin)
+        }
+        if (failure.empty() && slot.initiator != nullptr)
+        {
+            if (auto const add = mxlFabricsInitiatorAddTarget(slot.initiator, info); add != MXL_STATUS_OK)
+            {
+                failure = "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")";
+            }
+        }
+        if (!failure.empty())
         {
             mxlFabricsFreeTargetInfo(info);
+            closeIdleAudio(slot); // with what it had registered up to the failure
+            slot.lastError = failure;
+            publish();
             if (error != nullptr)
             {
-                *error = "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")";
+                *error = failure;
             }
             return false;
+        }
+        if (reopened && slot.continuous)
+        {
+            auto const ms = [](auto d) { return std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(d).count() / 1000.0); };
+            log::info("audio_initiator_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}, {"peer", destHost},
+                                                      {"close_ms", ms(slot.closeTook)}, {"open_ms", ms(std::chrono::steady_clock::now() - start)}});
         }
         slot.targets.emplace(destHost, info);
         slot.peer = destHost;
@@ -1021,18 +1045,36 @@ private:
     }
 
     // MXL registers new memory for every target added to an audio initiator and gives it back only with the
-    // initiator. So an audio initiator without a target is closed; the next request opens it again (checkOrigin).
-    // It goes on after the last sample sent. Each destination has its own initiator, no other one is held up.
+    // initiator. So an audio initiator without a target is closed; the next request opens it again. It goes on
+    // after the last sample sent. Each destination has its own initiator and connection, but closing and opening
+    // one runs on the flow's lane and holds up the transfers to the others for that time (audio_initiator_reopened).
     void closeIdleAudio(InitiatorSlot& slot)
     {
         if (!slot.continuous || !slot.targets.empty() || slot.initiator == nullptr)
         {
             return;
         }
+        auto const start = std::chrono::steady_clock::now();
         auto const primed = slot.primed;
         closeInitiator(slot);
         slot.primed = primed;
-        slot.reopen = true;
+        slot.closeTook = std::chrono::steady_clock::now() - start;
+    }
+
+    // openInitiator for a slot that had one before.
+    bool reopenInitiator(InitiatorSlot& slot, std::string* error)
+    {
+        auto const inode = slot.inode;
+        if (!openInitiator(slot, error))
+        {
+            return false;
+        }
+        if (slot.inode != inode)
+        {
+            slot.primed = false; // another file: start at its newest
+        }
+        slot.checkedAt = std::chrono::steady_clock::now();
+        return true;
     }
 
     // Closes initiator (and with it the connections) and reader; the targets stay to be added again.
@@ -1099,23 +1141,19 @@ private:
             }
             return;
         }
-        auto const inode = slot.inode;
-        if (slot.initiator != nullptr || !openInitiator(slot, nullptr))
+        if (slot.initiator != nullptr || !reopenInitiator(slot, nullptr))
         {
             return;
         }
-        if (slot.inode != inode)
-        {
-            slot.primed = false; // another file: start at its newest
-        }
         for (auto const& [_, info] : slot.targets)
         {
-            mxlFabricsInitiatorAddTarget(slot.initiator, info);
+            if (auto const add = mxlFabricsInitiatorAddTarget(slot.initiator, info); add != MXL_STATUS_OK)
+            {
+                closeFailedInitiator(key, slot, "mxlFabricsInitiatorAddTarget failed (" + statusText(add) + ")");
+                return;
+            }
         }
-        if (!invalid) // closeIdleAudio: the origin did not change
-        {
-            log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
-        }
+        log::info("origin_reopened", {{"replication_id", key}, {"flow_id", slot.flowId}});
     }
 
     // A lost connection or a transfer that does not complete. From the third in 60 s the row shows `failing`,

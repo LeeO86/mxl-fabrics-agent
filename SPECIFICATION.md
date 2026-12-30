@@ -1014,7 +1014,7 @@ Same as the siblings:
   integration tests of its commit passed.
   `main` → moving `nightly-dev`. Every build without a tag → `git-<sha7>`.
   `latest` is not published. OCI labels include `org.opencontainers.image.source`,
-  `.revision`, `.licenses`, and `io.dmf.mxl.revision` (the MXL commit).
+  `.revision`, `.licenses`, and `io.dmf.mxl.revision` (the MXL commit, `+patches` with `docker/patches/`).
   The runtime image runs as uid 1000. Host networking needs `IPC_LOCK` for RDMA,
   not root.
 

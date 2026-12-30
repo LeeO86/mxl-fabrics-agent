@@ -4,10 +4,12 @@
 
 #include <rdma/rdma_cma.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -21,8 +23,8 @@
 // accept the hook sets RDMA_OPTION_ID_ACK_TIMEOUT (level RDMA_OPTION_ID) on the rdma_cm id (the kernel applies it when it moves the
 // queue pair to RTS) and the connect's retry_count (the accepting side's queue pair takes the initiator's). When the
 // connection is established it reads both back from the queue pair (ibv_query_qp) and logs them with the lane's
-// flow and peer (fabric_qp). ibv_get_async_event is hooked too, so that an event of a queue pair (the peer's write was
-// refused, the queue pair failed) is logged with its flow and peer (fabric_qp_event). LD_PRELOAD would not do: the image's binary has file capabilities, and the loader
+// flow and peer (fabric_qp). ibv_get_async_event is hooked too, so that an event of a queue pair (disconnected, or an
+// error the NIC reports for it) is logged with its flow and peer (fabric_qp_event). LD_PRELOAD would not do: the image's binary has file capabilities, and the loader
 // ignores LD_PRELOAD for it.
 //
 // Whether the NIC uses the timeout is the driver's business: mlx5 and rxe do; Linux's in-tree irdma (E810)
@@ -143,7 +145,24 @@ Verdict judge(Report const& report);
 
 // The agent's sink: logs fabric_qp (info, warn when not applied) and counts it for fabric_qp_established_total.
 void record(Report const& report);
-// The agent's event sink: logs fabric_qp_event (warn for an error).
+// One log line per key and 10 s; the next one carries the number left out.
+class LogLimit
+{
+public:
+    static constexpr std::chrono::seconds kInterval{10};
+    // The number left out since the last line when a line is due.
+    std::optional<std::uint64_t> due(std::string const& key, std::chrono::steady_clock::time_point now);
+
+private:
+    struct Entry
+    {
+        std::chrono::steady_clock::time_point loggedAt{};
+        std::uint64_t unlogged = 0;
+    };
+    std::map<std::string, Entry> entries_;
+};
+
+// The agent's event sink: logs fabric_qp_event (warn for an error), limited per flow, peer, role and event.
 void recordEvent(Report const& report, std::string const& event, bool error);
 
 // fabric_qp_established_total: by role, the read-back ack_timeout ("unreported" when the driver reports none) and

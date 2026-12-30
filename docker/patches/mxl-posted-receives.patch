@@ -12,10 +12,10 @@ index d4b09c2..82add69 100644
              src/internal/ProtocolIngressRMA.cpp
 diff --git a/lib/fabrics/ofi/src/internal/PostedReceives.cpp b/lib/fabrics/ofi/src/internal/PostedReceives.cpp
 new file mode 100644
-index 0000000..99f4781
+index 0000000..4256692
 --- /dev/null
 +++ b/lib/fabrics/ofi/src/internal/PostedReceives.cpp
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,73 @@
 +// SPDX-FileCopyrightText: 2026 Contributors to the Media eXchange Layer project.
 +//
 +// SPDX-License-Identifier: Apache-2.0
@@ -28,7 +28,7 @@ index 0000000..99f4781
 +
 +namespace mxl::lib::fabrics::ofi
 +{
-+    void PostedReceives::start(Endpoint const& endpoint, std::size_t bufferCount)
++    void PostedReceives::start(Endpoint const& endpoint, std::size_t limit)
 +    {
 +        _enabled = endpoint.domain()->usingRecvBufForCqData();
 +        _failed = false;
@@ -37,14 +37,13 @@ index 0000000..99f4781
 +        if (_enabled)
 +        {
 +            auto const queueSize = endpoint.info().raw()->rx_attr->size;
-+            auto const usable = std::min(bufferCount > 1 ? bufferCount - 1 : 1, queueSize != 0 ? queueSize : 1);
-+            _missing = std::min(MAX_COUNT, usable);
++            _missing = std::max(std::size_t{1}, std::min({MAX_COUNT, limit, queueSize}));
 +            MXL_INFO("Posting {} receives", _missing);
 +        }
 +        refill(endpoint);
 +    }
 +
-+    bool PostedReceives::consume(Endpoint const& endpoint, Completion const& completion)
++    bool PostedReceives::consume(Completion const& completion)
 +    {
 +        if (auto const error = completion.tryErr(); error)
 +        {
@@ -59,7 +58,6 @@ index 0000000..99f4781
 +        if (_enabled)
 +        {
 +            ++_missing;
-+            refill(endpoint);
 +        }
 +        return true;
 +    }
@@ -93,10 +91,10 @@ index 0000000..99f4781
 +}
 diff --git a/lib/fabrics/ofi/src/internal/PostedReceives.hpp b/lib/fabrics/ofi/src/internal/PostedReceives.hpp
 new file mode 100644
-index 0000000..260024b
+index 0000000..880a406
 --- /dev/null
 +++ b/lib/fabrics/ofi/src/internal/PostedReceives.hpp
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,48 @@
 +// SPDX-FileCopyrightText: 2026 Contributors to the Media eXchange Layer project.
 +//
 +// SPDX-License-Identifier: Apache-2.0
@@ -123,16 +121,15 @@ index 0000000..260024b
 +
 +        /** \brief Post the receives of a new connection.
 +         * \param endpoint The connected endpoint.
-+         * \param bufferCount The number of remote buffers the writes go round. At most one receive less is posted, so that a write that has
-+         * not been read yet is not overwritten by a later one.
++         * \param limit The most receives to post (at least one is), so that the writes do not go over buffers that are still in use.
 +         */
-+        void start(Endpoint const& endpoint, std::size_t bufferCount);
++        void start(Endpoint const& endpoint, std::size_t limit);
 +
-+        /** \brief Account for a completion read from the queue.
++        /** \brief Account for a completion read from the queue. refill() posts its receive again.
 +         * \return false if the completion is an error. Its reason is logged once per connection, and nothing is posted any more: after a
 +         * failed receive the queue pair is dead, and every receive comes back as an error too.
 +         */
-+        bool consume(Endpoint const& endpoint, Completion const& completion);
++        bool consume(Completion const& completion);
 +
 +        /** \brief Post what is missing. A receive that cannot be posted stays missing and is tried again by the next call.
 +         */
@@ -147,14 +144,14 @@ index 0000000..260024b
 +    };
 +}
 diff --git a/lib/fabrics/ofi/src/internal/Protocol.hpp b/lib/fabrics/ofi/src/internal/Protocol.hpp
-index c9a880c..6619562 100644
+index c9a880c..d41b882 100644
 --- a/lib/fabrics/ofi/src/internal/Protocol.hpp
 +++ b/lib/fabrics/ofi/src/internal/Protocol.hpp
 @@ -46,6 +46,10 @@ namespace mxl::lib::fabrics::ofi
          [[nodiscard]]
          virtual std::optional<Target::ReadResult> read(Endpoint const& endpoint, Completion const& completion) = 0;
  
-+        /** \brief Post the receives that could not be posted before. Called on every read of a connected target.
++        /** \brief Post the receives that are missing: used by a completion, or not posted before because of an error.
 +         */
 +        virtual void refill(Endpoint const& endpoint) = 0;
 +
@@ -162,10 +159,10 @@ index c9a880c..6619562 100644
           */
          [[nodiscard]]
 diff --git a/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp b/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
-index 8bd26ab..30979b5 100644
+index 8bd26ab..0887f32 100644
 --- a/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
 +++ b/lib/fabrics/ofi/src/internal/ProtocolIngressRMA.cpp
-@@ -38,24 +38,16 @@ namespace mxl::lib::fabrics::ofi
+@@ -38,24 +38,18 @@ namespace mxl::lib::fabrics::ofi
  
      void RMAGrainIngressProtocol::start(Endpoint const& endpoint)
      {
@@ -173,14 +170,17 @@ index 8bd26ab..30979b5 100644
 -        {
 -            endpoint.recv(immDataRegion());
 -        }
-+        _receives.start(endpoint, _regions.size());
++        // Readers of the flow still use the older grains of the ring while the writes go over them. With fewer receives than half the
++        // ring, the newer half stays right, also when the data of a write without a receive has arrived.
++        _receives.start(endpoint, (_regions.size() - 1) / 2);
      }
  
-     std::optional<Target::ReadResult> RMAGrainIngressProtocol::read(Endpoint const& endpoint, Completion const& completion)
+-    std::optional<Target::ReadResult> RMAGrainIngressProtocol::read(Endpoint const& endpoint, Completion const& completion)
++    std::optional<Target::ReadResult> RMAGrainIngressProtocol::read(Endpoint const&, Completion const& completion)
      {
 -        auto completionData = completion.tryData();
 -        if (!completionData)
-+        if (!_receives.consume(endpoint, completion))
++        if (!_receives.consume(completion))
          {
              return {};
          }
@@ -193,7 +193,7 @@ index 8bd26ab..30979b5 100644
  
          auto immData = completionData->data();
          if (!immData)
-@@ -88,14 +80,9 @@ namespace mxl::lib::fabrics::ofi
+@@ -88,14 +82,9 @@ namespace mxl::lib::fabrics::ofi
      void RMAGrainIngressProtocol::reset()
      {}
  
@@ -210,7 +210,7 @@ index 8bd26ab..30979b5 100644
      }
  
      //
-@@ -128,24 +115,16 @@ namespace mxl::lib::fabrics::ofi
+@@ -128,24 +117,17 @@ namespace mxl::lib::fabrics::ofi
  
      void RMASampleIngressProtocol::start(Endpoint const& endpoint)
      {
@@ -218,14 +218,16 @@ index 8bd26ab..30979b5 100644
 -        {
 -            endpoint.recv(immDataRegion());
 -        }
-+        _receives.start(endpoint, _bounceBuffer.entryCount());
++        // An entry that has not been read must not be overwritten.
++        _receives.start(endpoint, _bounceBuffer.entryCount() - 1);
      }
  
-     std::optional<Target::ReadResult> RMASampleIngressProtocol::read(Endpoint const& endpoint, Completion const& completion)
+-    std::optional<Target::ReadResult> RMASampleIngressProtocol::read(Endpoint const& endpoint, Completion const& completion)
++    std::optional<Target::ReadResult> RMASampleIngressProtocol::read(Endpoint const&, Completion const& completion)
      {
 -        auto completionData = completion.tryData();
 -        if (!completionData)
-+        if (!_receives.consume(endpoint, completion))
++        if (!_receives.consume(completion))
          {
              return {};
          }
@@ -238,7 +240,7 @@ index 8bd26ab..30979b5 100644
  
          auto const immData = completionData->data();
          if (!immData)
-@@ -170,14 +149,9 @@ namespace mxl::lib::fabrics::ofi
+@@ -170,14 +152,9 @@ namespace mxl::lib::fabrics::ofi
      void RMASampleIngressProtocol::reset()
      {}
  
@@ -322,7 +324,7 @@ index 9b1c503..9d9a769 100644
      };
  }
 diff --git a/lib/fabrics/ofi/src/internal/RCTarget.cpp b/lib/fabrics/ofi/src/internal/RCTarget.cpp
-index c89076e..d9b3e04 100644
+index c89076e..adbd8b7 100644
 --- a/lib/fabrics/ofi/src/internal/RCTarget.cpp
 +++ b/lib/fabrics/ofi/src/internal/RCTarget.cpp
 @@ -3,6 +3,7 @@
@@ -377,12 +379,76 @@ index c89076e..d9b3e04 100644
                          }
  
                          return WaitForConnection{std::move(state.ep)};
-@@ -161,6 +164,8 @@ namespace mxl::lib::fabrics::ofi
+@@ -161,26 +164,52 @@ namespace mxl::lib::fabrics::ofi
                  {
                      try
                      {
-+                        _proto->refill(state.ep);
-+
-                         auto [completion, event] = readEndpointQueues<queueReadMode>(state.ep, timeout);
-                         if (event && event.value().isShutdown())
+-                        auto [completion, event] = readEndpointQueues<queueReadMode>(state.ep, timeout);
+-                        if (event && event.value().isShutdown())
++                        if (!state.closing)
                          {
+-                            MXL_INFO("Remote endpoint has shutdown the connection. Transitioning to listening to new connection.");
+-                            return WaitForConnectionRequest{.pep = makeListener(state.ep.domain()->fabric())};
++                            _proto->refill(state.ep);
++
++                            auto [completion, event] = readEndpointQueues<queueReadMode>(state.ep, timeout);
++                            if (event && event.value().isShutdown())
++                            {
++                                MXL_INFO("Remote endpoint has shutdown the connection. Transitioning to listening to new connection.");
++                                state.closing = true;
++                            }
++
++                            if (completion)
++                            {
++                                result = _proto->read(state.ep, *completion);
++                            }
++
++                            if (!state.closing)
++                            {
++                                _proto->refill(state.ep);
++                            }
++
++                            if (!state.closing || result)
++                            {
++                                return state;
++                            }
+                         }
+ 
+-                        if (completion)
++                        // The writes that arrived before the shutdown are complete at the initiator, which does not send them
++                        // again: read them first. The receives that were not used come back as errors.
++                        while (auto completion = state.ep.completionQueue()->read())
+                         {
+-                            result = _proto->read(state.ep, *completion);
++                            if (completion->isDataEntry())
++                            {
++                                result = _proto->read(state.ep, *completion);
++                                return state;
++                            }
+                         }
+ 
+-                        return Connected{.ep = std::move(state.ep)};
++                        return WaitForConnectionRequest{.pep = makeListener(state.ep.domain()->fabric())};
+                     }
+                     catch (FabricException const& ex)
+                     {
+                         if (ex.isInterrupted())
+                         {
+                             result = std::make_optional<Target::Interrupted>();
+-                            return Connected{.ep = std::move(state.ep)};
++                            return state;
+                         }
+ 
+                         throw;
+diff --git a/lib/fabrics/ofi/src/internal/RCTarget.hpp b/lib/fabrics/ofi/src/internal/RCTarget.hpp
+index 85559e2..72df2e6 100644
+--- a/lib/fabrics/ofi/src/internal/RCTarget.hpp
++++ b/lib/fabrics/ofi/src/internal/RCTarget.hpp
+@@ -66,6 +66,7 @@ namespace mxl::lib::fabrics::ofi
+         struct Connected
+         {
+             Endpoint ep;
++            bool closing{false}; /**< The initiator has shut the connection down; the completions left are still read. */
+         };
+ 
+         /** \brief The internal state of the RCTarget.

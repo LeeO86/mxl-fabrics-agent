@@ -106,6 +106,10 @@ int closeRegion(fid* region)
 
 int regattr(fid* domain, fi_mr_attr const* attr, uint64_t flags, fid_mr** mr)
 {
+    if (shim::noMemory)
+    {
+        return -FI_ENOMEM;
+    }
     auto const result = realMrOps.regattr(domain, attr, flags, mr);
     if (result == 0)
     {

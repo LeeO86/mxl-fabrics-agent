@@ -14,5 +14,6 @@ inline std::atomic<int> refused{0};
 inline std::atomic<int> written{0};           // completions of writes with immediate data that were read
 inline std::atomic<bool> hold{false};         // completions of such writes stay in the queue: the target is not read
 inline std::atomic<bool> failRead{false};     // the next read of a target's completion queue gives an error completion
+inline std::atomic<bool> noMemory{false};     // registrations of memory fail with -FI_ENOMEM
 inline std::atomic<int> regions{0};           // memory regions registered and not closed
 } // namespace shim

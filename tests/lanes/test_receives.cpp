@@ -15,6 +15,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -221,6 +222,7 @@ struct Link
         mxlGrainInfo grain{};
         std::uint8_t* payload = nullptr;
         REQUIRE(mxlFlowWriterOpenGrain(source, index, &grain, &payload) == MXL_STATUS_OK);
+        std::memcpy(payload, &index, sizeof(index));
         grain.validSlices = grain.totalSlices;
         REQUIRE(mxlFlowWriterCommitGrain(source, &grain) == MXL_STATUS_OK);
         REQUIRE(mxlFabricsInitiatorTransferGrain(initiator, index, 0, grain.totalSlices) == MXL_STATUS_OK);
@@ -244,6 +246,17 @@ struct Link
         std::uint64_t index = 0;
         REQUIRE(waitFor([&] { return read(&index) == MXL_STATUS_OK; }));
         return index;
+    }
+
+    // Commits a grain that was read to the mirror, as the agent does.
+    void publish(std::uint64_t index)
+    {
+        mxlGrainInfo snapshot{};
+        mxlGrainInfo opened{};
+        std::uint8_t* payload = nullptr;
+        REQUIRE(mxlFlowWriterGetGrainInfo(sink, index, &snapshot) == MXL_STATUS_OK);
+        REQUIRE(mxlFlowWriterOpenGrain(sink, index, &opened, &payload) == MXL_STATUS_OK);
+        REQUIRE(mxlFlowWriterCommitGrain(sink, &snapshot) == MXL_STATUS_OK);
     }
 
     // Receives posted and not used by a write that was read.
@@ -271,11 +284,122 @@ TEST_CASE("16 receives are posted, and one again after each completion")
     CHECK(Link::outstanding() == 16);
 }
 
-TEST_CASE("a short ring gets one receive less than it has grains")
+TEST_CASE("a short ring gets fewer receives than half its grains, and the newer half of the mirror stays right")
 {
     Link link(200);
-    REQUIRE(link.ring() < 17);
-    CHECK(shim::posted.load() == link.ring() - 1);
+    REQUIRE(link.ring() == 10);
+    CHECK(shim::posted.load() == 4);
+    std::uint64_t head = 0;
+    for (int i = 0; i < link.ring(); ++i)
+    {
+        link.send();
+        head = link.receive();
+        link.publish(head);
+    }
+    mxlFlowReader mirror = nullptr;
+    REQUIRE(mxlCreateFlowReader(link.to, "5f1e0a52-7c41-4d6e-9b3a-1c2d3e4f5a6c", nullptr, &mirror) == MXL_STATUS_OK);
+    // The ages (distance from the head) a reader gets with status OK and the payload of another grain.
+    auto wrong = [&] {
+        std::vector<std::uint64_t> ages;
+        for (std::uint64_t age = 0; age < 10; ++age)
+        {
+            mxlGrainInfo grain{};
+            std::uint8_t* payload = nullptr;
+            if (mxlFlowReaderGetGrainNonBlocking(mirror, head - age, &grain, &payload) != MXL_STATUS_OK)
+            {
+                CHECK(age == 9); // the only one MXL itself keeps from readers
+                continue;
+            }
+            std::uint64_t stamp = 0;
+            std::memcpy(&stamp, payload, sizeof(stamp));
+            // The header says so too.
+            CHECK((grain.index == head - age) == (stamp == head - age));
+            if (stamp != head - age)
+            {
+                ages.push_back(age);
+            }
+        }
+        return ages;
+    };
+    CHECK(wrong().empty());
+    for (int i = 0; i < 4; ++i)
+    {
+        link.send();
+    }
+    CHECK(wrong() == std::vector<std::uint64_t>{6, 7, 8});
+    // On verbs the data of one more write can arrive although it finds no receive.
+    link.send();
+    CHECK(wrong() == std::vector<std::uint64_t>{5, 6, 7, 8});
+    for (int i = 0; i < 5; ++i)
+    {
+        head = link.receive();
+        link.publish(head);
+    }
+    CHECK(wrong().empty());
+    mxlReleaseFlowReader(link.to, mirror);
+}
+
+TEST_CASE("what arrived before the connection ended is still read")
+{
+    Link link(1000);
+    std::vector<std::uint64_t> sent;
+    for (int i = 0; i < 10; ++i)
+    {
+        sent.push_back(link.send());
+    }
+    link.disconnect();
+    for (std::size_t i = 0; i < sent.size(); ++i)
+    {
+        if (i >= 5)
+        {
+            shim::failRead = true; // an unused receive that comes back as an error, in between
+        }
+        CHECK(link.receive() == sent[i]);
+        CHECK_FALSE(shim::failRead);
+    }
+    auto const posted = shim::posted.load();
+    CHECK(link.read() == MXL_ERR_NOT_READY);
+    link.connect();
+    CHECK(shim::posted.load() == posted + 16);
+    auto const next = link.send();
+    CHECK(link.receive() == next);
+}
+
+TEST_CASE("a request answers with the error when an audio source cannot register its memory again")
+{
+    TempDomain originDir("e", 200);
+    TempDomain mirrorDir("f", 200);
+    std::string error;
+    FabricDomain origin(originDir.path.string(), kAudioId, openSharedInstance(originDir.path.string(), &error), 0, {});
+    FabricDomain mirror(mirrorDir.path.string(), kAudioId, openSharedInstance(mirrorDir.path.string(), &error), 0, {});
+    REQUIRE(origin.ensureWriter(kAudio, &error));
+    REQUIRE(mirror.ensureWriter(kAudio, &error));
+    FabricEndpoint at;
+    at.node = "127.0.0.1";
+    REQUIRE(origin.ensureInitiator("r", kAudioId, at, &error));
+    at.service = "29791";
+    auto setup = mirror.setupTarget("t", kAudioId, at, 16);
+    REQUIRE(origin.addInitiatorTarget("r", "node-b", setup.target_info, &error));
+    REQUIRE(waitFor([&] { return origin.rows().at(0).state == "active"; }));
+    int const regions = shim::regions;
+    mirror.destroyTarget("t");
+    REQUIRE(waitFor([&] { return origin.rows().at(0).state == "idle"; }));
+    at.service = "29792";
+    setup = mirror.setupTarget("t", kAudioId, at, 16);
+    int const closed = shim::regions;
+    shim::noMemory = true;
+    for (int i = 0; i < 3; ++i)
+    {
+        error.clear();
+        CHECK_FALSE(origin.addInitiatorTarget("r", "node-b", setup.target_info, &error));
+        CHECK(error.find("failed") != std::string::npos);
+        CHECK(waitFor([&] { return origin.rows().at(0).last_error == error; }));
+        CHECK(shim::regions.load() == closed);
+    }
+    shim::noMemory = false;
+    REQUIRE(origin.addInitiatorTarget("r", "node-b", setup.target_info, &error));
+    CHECK(waitFor([&] { return origin.rows().at(0).state == "active"; }));
+    CHECK(shim::regions.load() == regions);
 }
 
 TEST_CASE("a receive that cannot be posted is posted later and logged once")
@@ -316,6 +440,7 @@ TEST_CASE("an error completion stops the posting until the next connection")
     auto const posted = shim::posted.load();
     CHECK(link.receive() == second); // what arrived before is still read
     link.disconnect();
+    CHECK(link.read() == MXL_ERR_NOT_READY); // listens again
     link.connect();
     CHECK(shim::posted.load() == posted + 16);
     auto const third = link.send();
@@ -323,7 +448,7 @@ TEST_CASE("an error completion stops the posting until the next connection")
     CHECK(shim::posted.load() == posted + 17);
 }
 
-TEST_CASE("the memory regions of an audio source stay the same over 5 lost connections, and no sample is lost")
+TEST_CASE("the memory regions of an audio source stay the same over 5 lost connections, and it goes on after the last sample sent")
 {
     TempDomain originDir("c", 200);
     TempDomain mirrorDir("d", 200);
