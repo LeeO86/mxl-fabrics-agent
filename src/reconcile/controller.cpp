@@ -80,6 +80,10 @@ std::string mirrorPath(std::string const& root, std::string const& domainId)
 bool removeMirrorArtifacts(fs::path const& dir)
 {
     std::error_code ec;
+    if (fs::is_symlink(dir, ec))
+    {
+        return ::unlink(dir.c_str()) == 0;
+    }
     for (auto const& entry : fs::directory_iterator(dir, ec))
     {
         auto const name = entry.path().filename().string();
@@ -1070,6 +1074,11 @@ std::string Controller::removeMirrorDomain(std::string const& domainId, std::str
     }
     // The directory stays if a foreign file is in it: only MXL's own files are removed.
     bool const gone = removeMirrorArtifacts(path);
+    if (fs::exists(fs::path(path) / "domain_def.json", ec))
+    {
+        log::warn("mirror_domain_remove_failed", {{"domain_id", domainId}, {"path", path}, {"error", "domain_def.json is still there"}});
+        return "remove failed: domain_def.json is still there";
+    }
     for (auto const& flowId : flows)
     {
         mirrorHealth_.noteRemoved(domainId + "/" + flowId, "mirror_domain_" + reason);

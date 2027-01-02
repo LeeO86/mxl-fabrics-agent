@@ -290,20 +290,28 @@ void PeerManager::loop()
             }
             soon = std::exchange(soon_, {});
         }
-        for (auto const& url : tell)
+        try
         {
-            picojson::object body;
-            body["host_id"] = picojson::value(cfg.host_id);
-            httpRequest("POST", url + "/inventory/changed", picojson::value(body).serialize(), std::chrono::milliseconds(500));
+            for (auto const& url : tell)
+            {
+                picojson::object body;
+                body["host_id"] = picojson::value(cfg.host_id);
+                httpRequest("POST", url + "/inventory/changed", picojson::value(body).serialize(), std::chrono::milliseconds(500));
+            }
+            if (std::chrono::steady_clock::now() >= nextPoll)
+            {
+                nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
+                poll(cfg, {});
+                nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
+            }
+            else if (!soon.empty())
+            {
+                poll(cfg, soon);
+            }
         }
-        if (std::chrono::steady_clock::now() >= nextPoll)
+        catch (std::exception const& ex)
         {
-            poll(cfg, {});
-            nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
-        }
-        else if (!soon.empty())
-        {
-            poll(cfg, soon);
+            log::error("peer_poll_failed", {{"error", ex.what()}});
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }

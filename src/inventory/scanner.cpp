@@ -253,7 +253,18 @@ void DomainScanner::loop()
     while (!stop_.load())
     {
         auto const scanStart = std::chrono::steady_clock::now();
-        auto next = scanOnce(root_, host_);
+        Inventory next;
+        try
+        {
+            next = scanOnce(root_, host_);
+        }
+        catch (std::exception const& ex)
+        {
+            // The last inventory stays; the next scan tries again.
+            log::error("scan_failed", {{"error", ex.what()}});
+            std::this_thread::sleep_for(kQuickScanStep);
+            continue;
+        }
         auto const scanSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - scanStart).count();
         for (auto seen = scanMax_.load(); scanSeconds > seen && !scanMax_.compare_exchange_weak(seen, scanSeconds);)
         {
