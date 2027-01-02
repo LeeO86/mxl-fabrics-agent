@@ -376,7 +376,8 @@ mirror is not created, and status/metric/log report `insufficient_space`.
   `origin_missing`.
 - On clean shutdown (SIGTERM) the agent stops replications and, if
   `MXL_CLEANUP_ON_EXIT=true` (alias `CLEANUP_MIRRORS_ON_EXIT`, default false),
-  removes only mirror directories it owns. With `false` it keeps the mirror
+  removes only mirror directories it owns, and in them only MXL's and its own
+  files (a foreign file stays, and the directory with it). With `false` it keeps the mirror
   flows: MXL deletes a flow when its last writer is released or its instance
   destroyed, so the agent leaves both to the process exit, and the next start
   re-opens the same flows (readers keep them; a re-created flow would leave

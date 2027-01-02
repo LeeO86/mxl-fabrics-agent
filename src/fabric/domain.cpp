@@ -441,11 +441,11 @@ public:
         {
             id = canonicalId(json::asString(parsed.get<picojson::object>(), "id").value_or(""));
         }
-        if (id.empty())
+        if (!isUuid(id))
         {
             if (error != nullptr)
             {
-                *error = "flow definition has no id";
+                *error = "flow definition has no uuid as id";
             }
             return false;
         }

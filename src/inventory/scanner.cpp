@@ -129,7 +129,8 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
             continue;
         }
         auto const id = canonicalId(json::asString(rootJson.get<picojson::object>(), "id").value_or(""));
-        if (id.empty())
+        // Ids are UUIDs; a directory with another id is skipped.
+        if (!isUuid(id))
         {
             continue;
         }
@@ -166,6 +167,10 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
             }
             bool const active = flowActive(flowEntry.path() / "data");
             auto flow = flowFromDef(defJson, domain.options_json, active);
+            if (!isUuid(flow.flow_id))
+            {
+                continue;
+            }
             auto const header = readFlowHeader((flowEntry.path() / "data").string());
             if (header.grainCount != 0)
             {
@@ -248,7 +253,18 @@ void DomainScanner::loop()
     while (!stop_.load())
     {
         auto const scanStart = std::chrono::steady_clock::now();
-        auto next = scanOnce(root_, host_);
+        Inventory next;
+        try
+        {
+            next = scanOnce(root_, host_);
+        }
+        catch (std::exception const& ex)
+        {
+            // The last inventory stays; the next scan tries again.
+            log::error("scan_failed", {{"error", ex.what()}});
+            std::this_thread::sleep_for(kQuickScanStep);
+            continue;
+        }
         auto const scanSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - scanStart).count();
         for (auto seen = scanMax_.load(); scanSeconds > seen && !scanMax_.compare_exchange_weak(seen, scanSeconds);)
         {

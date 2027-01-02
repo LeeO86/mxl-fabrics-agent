@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -108,6 +109,10 @@ std::string unofferedMirrorReason(bool sourceUp, bool inventoriesSettled);
 // geometry decide the mirror's layout, so such a mirror is rebuilt. False when either is empty or not a
 // JSON object (no decision without both).
 bool flowDefinitionChanged(std::string const& mirrorDef, std::string const& originDef);
+
+// Removes the files of MXL and of this agent from a mirror domain directory, then the directory when it is
+// empty. Other files stay. Of a link only the link is removed. True when the directory is gone.
+bool removeMirrorArtifacts(std::filesystem::path const& dir);
 
 // POST /api/v1/mirrors/{domain_id}/{flow_id}/rebuild: the test hook that rebuilds one mirror flow.
 struct MirrorRebuildRequest

@@ -383,7 +383,14 @@ void NmosObserver::loop()
             }
             if (!host.empty())
             {
-                poll("http://" + host + ":" + std::to_string(port) + "/x-nmos/query/v1.3");
+                try
+                {
+                    poll("http://" + host + ":" + std::to_string(port) + "/x-nmos/query/v1.3");
+                }
+                catch (std::exception const& ex)
+                {
+                    log::error("nmos_poll_failed", {{"error", ex.what()}});
+                }
             }
         }
         auto const deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.nmos_poll_interval_ms);

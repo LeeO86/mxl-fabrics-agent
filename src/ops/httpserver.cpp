@@ -7,7 +7,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -20,6 +22,11 @@ namespace mfa
 {
 namespace
 {
+constexpr std::size_t kMaxHead = 64 * 1024;       // the request line and the headers
+constexpr std::size_t kMaxBody = 2 * 1024 * 1024; // the request body
+constexpr int kMaxServed = 64;                    // requests and event streams at once; /livez and /readyz are always served
+constexpr int kMaxStreams = 32;                   // event streams of these, so that they leave room for the peers' requests
+
 bool sendAll(int fd, std::string const& data)
 {
     std::size_t sent = 0;
@@ -43,12 +50,21 @@ std::string statusText(int status)
         case 201: return "Created";
         case 204: return "No Content";
         case 400: return "Bad Request";
+        case 403: return "Forbidden";
         case 404: return "Not Found";
         case 409: return "Conflict";
+        case 413: return "Payload Too Large";
         case 500: return "Internal Server Error";
         case 503: return "Service Unavailable";
         default: return "OK";
     }
+}
+
+void sendStatus(int fd, int status, std::string const& error)
+{
+    std::string const body = "{\"error\":\"" + error + "\"}";
+    sendAll(fd, "HTTP/1.1 " + std::to_string(status) + " " + statusText(status) + "\r\nContent-Type: application/json\r\nContent-Length: " +
+                    std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
 }
 
 // The connections whose request has not arrived yet, the oldest first. Each has a thread and a file descriptor, so
@@ -81,9 +97,42 @@ private:
 };
 } // namespace
 
+bool originAllowed(std::string const& origin, std::string const& host, std::string const& forwardedHost)
+{
+    if (origin.empty())
+    {
+        return true;
+    }
+    auto const scheme = origin.find("://");
+    if (scheme == std::string::npos || origin.find_first_of(", \t") != std::string::npos)
+    {
+        return false;
+    }
+    // Lower case, the first host of a proxy's list, without the default ports.
+    auto const normal = [](std::string text) {
+        text.erase(std::min(text.find_first_of(", \t"), text.size()));
+        for (char& c : text)
+        {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        for (std::string const port : {":80", ":443"})
+        {
+            if (text.size() >= port.size() && text.compare(text.size() - port.size(), port.size(), port) == 0)
+            {
+                return text.substr(0, text.size() - port.size());
+            }
+        }
+        return text;
+    };
+    auto const site = normal(origin.substr(scheme + 3));
+    return !site.empty() && (site == normal(host) || site == normal(forwardedHost));
+}
+
 struct HttpServer::Impl
 {
     WaitingConnections waiting;
+    std::atomic<int> served{0};
+    std::atomic<int> streams{0};
     HttpHandler handler;
     SseHandler sse;
     int listen = -1;
@@ -140,7 +189,27 @@ struct HttpServer::Impl
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
             waiting.add(fd);
-            std::thread(&Impl::serve, this, fd).detach();
+            try
+            {
+                std::thread([this, fd] {
+                    try
+                    {
+                        serve(fd);
+                    }
+                    catch (std::exception const& ex)
+                    {
+                        log::warn("http_connection_error", {{"error", ex.what()}});
+                        waiting.remove(fd);
+                        ::close(fd);
+                    }
+                }).detach();
+            }
+            catch (std::exception const& ex)
+            {
+                log::warn("http_thread_refused", {{"error", ex.what()}});
+                waiting.remove(fd);
+                ::close(fd);
+            }
         }
     }
 
@@ -158,7 +227,7 @@ struct HttpServer::Impl
                 return;
             }
             raw.append(buf, buf + n);
-            if (raw.size() > 2 * 1024 * 1024)
+            if (raw.size() > kMaxHead)
             {
                 waiting.remove(fd);
                 ::close(fd);
@@ -216,6 +285,13 @@ struct HttpServer::Impl
                 contentLength = static_cast<std::size_t>(std::strtoul(value.c_str(), nullptr, 10));
             }
         }
+        if (contentLength > kMaxBody)
+        {
+            waiting.remove(fd);
+            sendStatus(fd, 413, "request body too large");
+            ::close(fd);
+            return;
+        }
         while (body.size() < contentLength)
         {
             auto const n = ::recv(fd, buf, sizeof(buf), 0);
@@ -231,8 +307,40 @@ struct HttpServer::Impl
             body.resize(contentLength);
         }
         req.body = std::move(body);
+        // /livez and /readyz are always served; everything else shares kMaxServed.
+        bool const health = req.path == "/livez" || req.path == "/readyz";
+        struct Slot
+        {
+            std::atomic<int>& count;
+            bool held = false;
+            ~Slot()
+            {
+                if (held)
+                {
+                    --count;
+                }
+            }
+        } slot{served}, stream{streams};
+        if (!health)
+        {
+            if (++served > kMaxServed)
+            {
+                --served;
+                sendStatus(fd, 503, "too many connections");
+                ::close(fd);
+                return;
+            }
+            slot.held = true;
+        }
         if (req.path == "/api/v1/events" && req.method == "GET" && sse)
         {
+            stream.held = true;
+            if (++streams > kMaxStreams)
+            {
+                sendStatus(fd, 503, "too many event streams");
+                ::close(fd);
+                return;
+            }
             std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
             if (!sendAll(fd, headers))
             {

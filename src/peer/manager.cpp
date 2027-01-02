@@ -36,6 +36,11 @@ Inventory parseInventoryJson(std::string const& body)
         auto const& domainObj = item.get<picojson::object>();
         DomainRecord domain;
         domain.domain_id = canonicalId(json::asString(domainObj, "domain_id").value_or(""));
+        // Ids are UUIDs; an entry with another id is skipped.
+        if (!isUuid(domain.domain_id))
+        {
+            continue;
+        }
         domain.path = json::asString(domainObj, "path").value_or("");
         domain.kind = "local";
         if (domainObj.count("options"))
@@ -54,6 +59,10 @@ Inventory parseInventoryJson(std::string const& body)
                 auto const& flowObj = flowItem.get<picojson::object>();
                 FlowRecord flow;
                 flow.flow_id = canonicalId(json::asString(flowObj, "flow_id").value_or(""));
+                if (!isUuid(flow.flow_id))
+                {
+                    continue;
+                }
                 flow.format = json::asString(flowObj, "format").value_or("discrete");
                 flow.media_type = json::asString(flowObj, "media_type").value_or("");
                 flow.active = json::asBool(flowObj, "active").value_or(false);
@@ -281,20 +290,28 @@ void PeerManager::loop()
             }
             soon = std::exchange(soon_, {});
         }
-        for (auto const& url : tell)
+        try
         {
-            picojson::object body;
-            body["host_id"] = picojson::value(cfg.host_id);
-            httpRequest("POST", url + "/inventory/changed", picojson::value(body).serialize(), std::chrono::milliseconds(500));
+            for (auto const& url : tell)
+            {
+                picojson::object body;
+                body["host_id"] = picojson::value(cfg.host_id);
+                httpRequest("POST", url + "/inventory/changed", picojson::value(body).serialize(), std::chrono::milliseconds(500));
+            }
+            if (std::chrono::steady_clock::now() >= nextPoll)
+            {
+                nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
+                poll(cfg, {});
+                nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
+            }
+            else if (!soon.empty())
+            {
+                poll(cfg, soon);
+            }
         }
-        if (std::chrono::steady_clock::now() >= nextPoll)
+        catch (std::exception const& ex)
         {
-            poll(cfg, {});
-            nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.peer_poll_interval_ms);
-        }
-        else if (!soon.empty())
-        {
-            poll(cfg, soon);
+            log::error("peer_poll_failed", {{"error", ex.what()}});
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }

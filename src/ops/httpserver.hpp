@@ -24,6 +24,12 @@ struct HttpResponse
     bool sse = false;
 };
 
+// Whether a write or an upgrade may come from this Origin: none (not a browser, e.g. a peer or a
+// probe), or the host the browser asked for (Host, or X-Forwarded-Host behind a proxy). Upper and
+// lower case are the same, 80 and 443 count as no port, the scheme is not compared. `null` and
+// anything unreadable are refused.
+[[nodiscard]] bool originAllowed(std::string const& origin, std::string const& host, std::string const& forwardedHost);
+
 using HttpHandler = std::function<HttpResponse(HttpRequest const&)>;
 using SseEmit = std::function<bool(std::string const& event, std::string const& data)>;
 using SseHandler = std::function<void(SseEmit const&)>;
