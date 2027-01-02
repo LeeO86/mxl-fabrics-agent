@@ -63,6 +63,7 @@ if(MFA_BUILD_TESTS)
         tests/unit/test_inventory.cpp
         tests/unit/test_metrics.cpp
         tests/unit/test_policy.cpp
+        tests/unit/test_hardening.cpp
     )
     if(RDMACM_INCLUDE_DIR)
         target_sources(unit-tests PRIVATE tests/unit/test_qpcontrol.cpp)

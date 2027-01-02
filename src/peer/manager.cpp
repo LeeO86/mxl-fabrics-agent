@@ -36,6 +36,11 @@ Inventory parseInventoryJson(std::string const& body)
         auto const& domainObj = item.get<picojson::object>();
         DomainRecord domain;
         domain.domain_id = canonicalId(json::asString(domainObj, "domain_id").value_or(""));
+        // A peer's id is only trusted when it is a UUID: it becomes a directory name here.
+        if (!isUuid(domain.domain_id))
+        {
+            continue;
+        }
         domain.path = json::asString(domainObj, "path").value_or("");
         domain.kind = "local";
         if (domainObj.count("options"))
@@ -54,6 +59,10 @@ Inventory parseInventoryJson(std::string const& body)
                 auto const& flowObj = flowItem.get<picojson::object>();
                 FlowRecord flow;
                 flow.flow_id = canonicalId(json::asString(flowObj, "flow_id").value_or(""));
+                if (!isUuid(flow.flow_id))
+                {
+                    continue;
+                }
                 flow.format = json::asString(flowObj, "format").value_or("discrete");
                 flow.media_type = json::asString(flowObj, "media_type").value_or("");
                 flow.active = json::asBool(flowObj, "active").value_or(false);

@@ -67,7 +67,28 @@ void writeText(fs::path const& path, std::string const& body)
 
 std::string mirrorPath(std::string const& root, std::string const& domainId)
 {
+    // Never build a path from an id that is not a UUID: the caller skips an empty path.
+    if (!isUuid(domainId))
+    {
+        return {};
+    }
     return (fs::path(root) / ("mirror-" + domainId)).string();
+}
+
+// Removes what MXL and this agent write into a mirror domain directory, then the directory itself when
+// it is empty. Foreign files stay; a symlink is removed, not followed. True when the directory is gone.
+bool removeMirrorArtifacts(fs::path const& dir)
+{
+    std::error_code ec;
+    for (auto const& entry : fs::directory_iterator(dir, ec))
+    {
+        auto const name = entry.path().filename().string();
+        if (name.ends_with(".mxl-flow") || name.starts_with(".mxl-tmp-") || name == "options.json" || name == "domain_def.json")
+        {
+            fs::remove_all(entry.path(), ec);
+        }
+    }
+    return ::rmdir(dir.c_str()) == 0;
 }
 
 std::string domainIdOf(std::string const& text)
@@ -283,8 +304,8 @@ void Controller::stop()
             auto const marker = readMirrorMarker(def);
             if (marker && marker->mirror && marker->owner_host_id == cfg.host_id)
             {
-                fs::remove_all(entry.path(), ec);
-                log::info("mirror_domain_removed", {{"path", entry.path().string()}});
+                bool const gone = removeMirrorArtifacts(entry.path());
+                log::info("mirror_domain_removed", {{"path", entry.path().string()}, {"empty", gone ? "true" : "false"}});
             }
         }
     }
@@ -531,6 +552,11 @@ void Controller::tick()
         bool const graceExpired = originLost_.count(key) != 0 && !graceHolding;
         bool const hold = wanted || (demandLost_.count(key) != 0 && now - demandLost_[key] < std::chrono::milliseconds(cfg.release_grace_ms));
         auto const path = mirrorPath(cfg.mxl_root, remote.domain->domain_id);
+        // A non-UUID domain or flow id never becomes a mirror path (peers and scans are filtered, this is the last check).
+        if (path.empty() || !isUuid(remote.flow->flow_id))
+        {
+            continue;
+        }
         bool exists = false;
         {
             std::error_code ec;
@@ -1042,17 +1068,13 @@ std::string Controller::removeMirrorDomain(std::string const& domainId, std::str
         fs::remove_all(fs::path(path) / (flowId + ".mxl-flow"), ec);
         removed += (removed.empty() ? "" : ",") + flowId;
     }
-    fs::remove_all(path, ec);
-    if (ec)
-    {
-        log::warn("mirror_domain_remove_failed", {{"domain_id", domainId}, {"path", path}, {"error", ec.message()}});
-        return "remove failed: " + ec.message();
-    }
+    // The directory stays if a foreign file is in it: only MXL's own files are removed.
+    bool const gone = removeMirrorArtifacts(path);
     for (auto const& flowId : flows)
     {
         mirrorHealth_.noteRemoved(domainId + "/" + flowId, "mirror_domain_" + reason);
     }
-    log::info("mirror_domain_removed", {{"domain_id", domainId}, {"path", path}, {"reason", reason}, {"flows", removed}});
+    log::info("mirror_domain_removed", {{"domain_id", domainId}, {"path", path}, {"reason", reason}, {"flows", removed}, {"empty", gone ? "true" : "false"}});
     return {};
 }
 
@@ -1593,6 +1615,19 @@ HttpResponse Controller::handle(HttpRequest const& request)
     auto json = [](int status, std::string body) {
         return HttpResponse{status, "application/json", std::move(body), false};
     };
+    // A write from another site is refused. A request with no Origin (a peer, a probe, curl) is allowed.
+    // The NMOS API keeps its own CORS on NMOS_PORT.
+    if (request.method == "POST" || request.method == "PUT" || request.method == "PATCH" || request.method == "DELETE")
+    {
+        auto const header = [&](char const* name) -> std::string {
+            auto const it = request.headers.find(name);
+            return it == request.headers.end() ? std::string() : it->second;
+        };
+        if (!originAllowed(header("origin"), header("host"), header("x-forwarded-host")))
+        {
+            return json(403, "{\"error\":\"origin not allowed\"}");
+        }
+    }
     if (request.method == "GET" && request.path == "/livez")
     {
         // A lane's thread (it moves the grains of one flow) that has not moved for 10 s. Never because of a peer,
@@ -1975,6 +2010,10 @@ HttpResponse Controller::handle(HttpRequest const& request)
         if (post.domain_id.empty() || post.flow_id.empty() || post.dest_host_id.empty() || post.target_info.empty())
         {
             return json(400, "{\"error\":\"domain_id, flow_id, dest_host_id and target_info are required\"}");
+        }
+        if (!isUuid(post.domain_id) || !isUuid(post.flow_id))
+        {
+            return json(400, "{\"error\":\"domain_id and flow_id must be uuids\"}");
         }
         std::string domainPath;
         for (auto const& domain : scanner_.snapshot().domains)

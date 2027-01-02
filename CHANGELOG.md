@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+Hardening of the web port and of the data the agent reads from peers, scans and the registry:
+
+- A write (POST/PUT/PATCH/DELETE) on `WEB_PORT` with an `Origin` from another site is refused with 403 and changes nothing. A request with no `Origin` (a peer, a probe, curl) is allowed as before. The NMOS API on `NMOS_PORT` keeps its own CORS.
+- Limits on `WEB_PORT`: the request line and headers at 64 KiB, the body at 2 MiB (413 above it), and a fixed number of requests and event streams at once. `/livez` and `/readyz` are always answered. Before, a body without a limit could grow the memory without bound, and many event streams could leave the health checks without an answer.
+- A domain or flow id that is not a UUID never becomes a file path: it is dropped where it enters (a peer's inventory, a local scan, a receiver's routing, the API), the rest of the entries are kept, and the path builder checks again. 
+- JSON that cannot be read, a number outside the range of a double included, is an unreadable entry and no longer ends the thread that reads it.
+- Cleanup of a mirror domain removes only what MXL and the agent wrote (`*.mxl-flow`, `.mxl-tmp-*`, `options.json`, `domain_def.json`) and the directory when it is empty then. A foreign file in the directory stays, and the directory with it.
+
 ## 1.9.0 (2026-12-31)
 
 Connections over RDMA survive a short hold-up of the destination, one slow destination no longer holds up the others, and a sender that is switched off and on is followed soon after. Update all agents of a mesh together.

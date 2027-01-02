@@ -159,6 +159,11 @@ std::optional<Uuid> parseUuid(std::string_view text)
     return id;
 }
 
+bool isUuid(std::string_view text)
+{
+    return parseUuid(text).has_value();
+}
+
 std::string canonicalId(std::string const& text)
 {
     auto const id = parseUuid(text);

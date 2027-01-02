@@ -129,7 +129,8 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
             continue;
         }
         auto const id = canonicalId(json::asString(rootJson.get<picojson::object>(), "id").value_or(""));
-        if (id.empty())
+        // The id becomes part of a directory name; only a UUID is used.
+        if (!isUuid(id))
         {
             continue;
         }
@@ -166,6 +167,10 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
             }
             bool const active = flowActive(flowEntry.path() / "data");
             auto flow = flowFromDef(defJson, domain.options_json, active);
+            if (!isUuid(flow.flow_id))
+            {
+                continue;
+            }
             auto const header = readFlowHeader((flowEntry.path() / "data").string());
             if (header.grainCount != 0)
             {

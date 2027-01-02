@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,7 +60,22 @@ inline picojson::value parse(std::string_view text, std::string* error = nullptr
     }
     picojson::value root;
     std::string copy(text);
-    auto const err = picojson::parse(root, copy);
+    std::string err;
+    try
+    {
+        err = picojson::parse(root, copy);
+    }
+    catch (std::exception const& ex)
+    {
+        // picojson throws on a number outside the range of a double (e.g. 1e999). Such input is
+        // unreadable, not a reason to end the thread that parses it. The message may be empty, so a
+        // fixed one is used when it is.
+        err = ex.what();
+        if (err.empty())
+        {
+            err = "JSON number is out of range";
+        }
+    }
     if (!err.empty())
     {
         if (error != nullptr)
