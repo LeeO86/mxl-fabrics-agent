@@ -25,6 +25,7 @@ namespace
 constexpr std::size_t kMaxHead = 64 * 1024;       // the request line and the headers
 constexpr std::size_t kMaxBody = 2 * 1024 * 1024; // the request body
 constexpr int kMaxServed = 64;                    // requests and event streams at once; /livez and /readyz are always served
+constexpr int kMaxStreams = 32;                   // event streams of these, so that they leave room for the peers' requests
 
 bool sendAll(int fd, std::string const& data)
 {
@@ -49,8 +50,10 @@ std::string statusText(int status)
         case 201: return "Created";
         case 204: return "No Content";
         case 400: return "Bad Request";
+        case 403: return "Forbidden";
         case 404: return "Not Found";
         case 409: return "Conflict";
+        case 413: return "Payload Too Large";
         case 500: return "Internal Server Error";
         case 503: return "Service Unavailable";
         default: return "OK";
@@ -129,6 +132,7 @@ struct HttpServer::Impl
 {
     WaitingConnections waiting;
     std::atomic<int> served{0};
+    std::atomic<int> streams{0};
     HttpHandler handler;
     SseHandler sse;
     int listen = -1;
@@ -318,7 +322,7 @@ struct HttpServer::Impl
                     --count;
                 }
             }
-        } slot{served};
+        } slot{served}, stream{streams};
         if (!health)
         {
             if (++served > kMaxServed)
@@ -332,6 +336,13 @@ struct HttpServer::Impl
         }
         if (req.path == "/api/v1/events" && req.method == "GET" && sse)
         {
+            stream.held = true;
+            if (++streams > kMaxStreams)
+            {
+                sendStatus(fd, 503, "too many event streams");
+                ::close(fd);
+                return;
+            }
             std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
             if (!sendAll(fd, headers))
             {
