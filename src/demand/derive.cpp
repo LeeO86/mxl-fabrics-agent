@@ -107,7 +107,7 @@ std::optional<ActiveParams> parseActive(std::string const& body)
     if (auto domain = json::asString(params, "mxl_domain_id"))
     {
         active.domain_id = canonicalId(*domain);
-        // Only a UUID routes a mirror; the id reaches a directory name later.
+        // Ids are UUIDs; anything else is not routed.
         active.domain_set = *domain != "auto" && isUuid(active.domain_id);
     }
     if (auto flow = json::asString(params, "mxl_flow_id"))

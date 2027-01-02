@@ -67,32 +67,12 @@ void writeText(fs::path const& path, std::string const& body)
 
 std::string mirrorPath(std::string const& root, std::string const& domainId)
 {
-    // Never build a path from an id that is not a UUID: the caller skips an empty path.
+    // Ids are UUIDs; the caller skips an empty path.
     if (!isUuid(domainId))
     {
         return {};
     }
     return (fs::path(root) / ("mirror-" + domainId)).string();
-}
-
-// Removes what MXL and this agent write into a mirror domain directory, then the directory itself when
-// it is empty. Foreign files stay; a symlink is removed, not followed. True when the directory is gone.
-bool removeMirrorArtifacts(fs::path const& dir)
-{
-    std::error_code ec;
-    if (fs::is_symlink(dir, ec))
-    {
-        return ::unlink(dir.c_str()) == 0;
-    }
-    for (auto const& entry : fs::directory_iterator(dir, ec))
-    {
-        auto const name = entry.path().filename().string();
-        if (name.ends_with(".mxl-flow") || name.starts_with(".mxl-tmp-") || name == "options.json" || name == "domain_def.json")
-        {
-            fs::remove_all(entry.path(), ec);
-        }
-    }
-    return ::rmdir(dir.c_str()) == 0;
 }
 
 std::string domainIdOf(std::string const& text)
@@ -556,7 +536,6 @@ void Controller::tick()
         bool const graceExpired = originLost_.count(key) != 0 && !graceHolding;
         bool const hold = wanted || (demandLost_.count(key) != 0 && now - demandLost_[key] < std::chrono::milliseconds(cfg.release_grace_ms));
         auto const path = mirrorPath(cfg.mxl_root, remote.domain->domain_id);
-        // A non-UUID domain or flow id never becomes a mirror path (peers and scans are filtered, this is the last check).
         if (path.empty() || !isUuid(remote.flow->flow_id))
         {
             continue;

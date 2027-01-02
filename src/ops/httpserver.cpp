@@ -198,7 +198,6 @@ struct HttpServer::Impl
                     }
                     catch (std::exception const& ex)
                     {
-                        // A broken request must not end the process.
                         log::warn("http_connection_error", {{"error", ex.what()}});
                         waiting.remove(fd);
                         ::close(fd);
@@ -308,8 +307,7 @@ struct HttpServer::Impl
             body.resize(contentLength);
         }
         req.body = std::move(body);
-        // The health checks are always answered. Everything else, event streams included, shares a
-        // fixed number of slots, so that slow or many clients cannot take every thread and descriptor.
+        // /livez and /readyz are always served; everything else shares kMaxServed.
         bool const health = req.path == "/livez" || req.path == "/readyz";
         struct Slot
         {

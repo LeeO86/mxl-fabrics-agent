@@ -129,7 +129,7 @@ Inventory scanOnce(std::string const& root, std::string const& hostId)
             continue;
         }
         auto const id = canonicalId(json::asString(rootJson.get<picojson::object>(), "id").value_or(""));
-        // The id becomes part of a directory name; only a UUID is used.
+        // Ids are UUIDs; a directory with another id is skipped.
         if (!isUuid(id))
         {
             continue;

@@ -36,7 +36,7 @@ Inventory parseInventoryJson(std::string const& body)
         auto const& domainObj = item.get<picojson::object>();
         DomainRecord domain;
         domain.domain_id = canonicalId(json::asString(domainObj, "domain_id").value_or(""));
-        // A peer's id is only trusted when it is a UUID: it becomes a directory name here.
+        // Ids are UUIDs; an entry with another id is skipped.
         if (!isUuid(domain.domain_id))
         {
             continue;

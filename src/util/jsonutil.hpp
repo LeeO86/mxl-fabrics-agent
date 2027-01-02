@@ -67,9 +67,7 @@ inline picojson::value parse(std::string_view text, std::string* error = nullptr
     }
     catch (std::exception const& ex)
     {
-        // picojson throws on a number outside the range of a double (e.g. 1e999). Such input is
-        // unreadable, not a reason to end the thread that parses it. The message may be empty, so a
-        // fixed one is used when it is.
+        // picojson throws for a number outside the range of a double, without a text.
         err = ex.what();
         if (err.empty())
         {

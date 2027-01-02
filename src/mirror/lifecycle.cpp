@@ -3,6 +3,8 @@
 #include "util/jsonutil.hpp"
 #include "util/uuid.hpp"
 
+#include <unistd.h>
+
 #include <optional>
 
 namespace mfa
@@ -157,6 +159,25 @@ bool flowDefinitionChanged(std::string const& mirrorDef, std::string const& orig
     auto const mirror = layoutOf(mirrorDef);
     auto const origin = layoutOf(originDef);
     return mirror && origin && *mirror != *origin;
+}
+
+bool removeMirrorArtifacts(std::filesystem::path const& dir)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::is_symlink(dir, ec))
+    {
+        return ::unlink(dir.c_str()) == 0;
+    }
+    for (auto const& entry : fs::directory_iterator(dir, ec))
+    {
+        auto const name = entry.path().filename().string();
+        if (name.ends_with(".mxl-flow") || name.starts_with(".mxl-tmp-") || name == "options.json" || name == "domain_def.json")
+        {
+            fs::remove_all(entry.path(), ec);
+        }
+    }
+    return ::rmdir(dir.c_str()) == 0;
 }
 
 MirrorRebuildRequest parseMirrorRebuildPath(std::string const& path)
